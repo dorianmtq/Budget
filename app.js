@@ -1,0 +1,684 @@
+'use strict';
+
+/* ---------- Gegevens ---------- */
+const SLEUTEL = 'mijn-budget-v1';
+const STANDAARD_CATS = [
+  { id: 'eten', naam: 'Food', kleur: 1 },
+  { id: 'uitgaan', naam: 'Going out', kleur: 2 },
+  { id: 'boodschappen', naam: 'Groceries', kleur: 3 },
+  { id: 'vervoer', naam: 'Transport', kleur: 4 },
+  { id: 'shoppen', naam: 'Shopping', kleur: 5 },
+  { id: 'gezondheid', naam: 'Health', kleur: 6 },
+  { id: 'wonen', naam: 'Home and bills', kleur: 7 },
+  { id: 'overig', naam: 'Other', kleur: 0 },
+];
+/* delen = grens in procent van het budget, vast = grens in centen. Een soort heeft er hoogstens een van de twee. */
+const leegData = () => ({ versie: 2, budgets: {}, delen: {}, vast: {}, cats: structuredClone(STANDAARD_CATS), uitgaven: [], inkomsten: [], mensen: [], schulden: [] });
+
+const isDatum = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+const isCent = n => Number.isSafeInteger(n) && n >= 0;
+const nieuwId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const goedId = id => typeof id === 'string' && /^[a-z0-9-]+$/.test(id) ? id : nieuwId();
+
+/* Controleert opgeslagen gegevens en back-ups, en zet de vorige versie om. */
+function schoon(r) {
+  if (!r || typeof r !== 'object' || !Array.isArray(r.uitgaven) || !Array.isArray(r.schulden)) return null;
+  const d = leegData();
+  for (const [m, v] of Object.entries(r.budgets || {})) if (/^\d{4}-\d{2}$/.test(m) && isCent(v)) d.budgets[m] = v;
+  for (const c of Array.isArray(r.cats) ? r.cats : []) {
+    if (c && /^[a-z0-9-]+$/.test(c.id) && c.naam && !d.cats.some(x => x.id === c.id))
+      d.cats.splice(-1, 0, { id: c.id, naam: String(c.naam).slice(0, 24), kleur: c.kleur === 8 ? 8 : 0 });
+  }
+  for (const c of d.cats) {
+    const v = r.vast?.[c.id], p = r.delen?.[c.id];
+    if (isCent(v) && v) d.vast[c.id] = v;
+    else if (p > 0 && p <= 100) d.delen[c.id] = p;
+  }
+  const post = u => ({ id: goedId(u.id), bedrag: u.bedrag, datum: u.datum, naam: String(u.naam || '').slice(0, 80) });
+  const ok = u => u && isCent(u.bedrag) && isDatum(u.datum);
+  d.uitgaven = r.uitgaven.filter(ok).map(u => ({ ...post(u), cat: d.cats.some(c => c.id === u.cat) ? u.cat : 'overig' }));
+  d.inkomsten = (Array.isArray(r.inkomsten) ? r.inkomsten : []).filter(ok).map(post);
+  for (const p of Array.isArray(r.mensen) ? r.mensen : []) if (p?.naam) d.mensen.push({ id: goedId(p.id), naam: String(p.naam).slice(0, 60) });
+  for (const s of r.schulden) {
+    if (!s || !isCent(s.bedrag)) continue;
+    let p = d.mensen.find(x => x.id === s.persoon);
+    if (!p && s.wie) p = maakPersoon(String(s.wie).slice(0, 60), d);   /* vorige versie bewaarde enkel een naam */
+    if (!p) continue;
+    d.schulden.push({ id: goedId(s.id), kant: s.kant === 'krijgen' ? 'krijgen' : 'geven', persoon: p.id,
+      bedrag: s.bedrag, betaald: isCent(s.betaald) ? Math.min(s.betaald, s.bedrag) : 0,
+      nota: String(s.nota || '').slice(0, 80), tegen: isDatum(s.tegen) ? s.tegen : '', klaar: !!s.klaar });
+  }
+  return d;
+}
+/* Geeft de bestaande persoon terug als de naam al bestaat. */
+function maakPersoon(naam, d = data) {
+  naam = naam.trim();
+  let p = d.mensen.find(x => x.naam.toLowerCase() === naam.toLowerCase());
+  if (!p) d.mensen.push(p = { id: nieuwId(), naam });
+  return p;
+}
+function laad() {
+  try { return schoon(JSON.parse(localStorage.getItem(SLEUTEL))) || leegData(); } catch { return leegData(); }
+}
+let data = laad();
+function bewaar() {
+  $('#toast').textContent = '';
+  try { localStorage.setItem(SLEUTEL, JSON.stringify(data)); }
+  catch { toast('Could not save. Your browser storage is full or blocked.'); }
+  teken();
+}
+/* Voert een wijziging uit die je meteen ongedaan kunt maken. */
+function metTerug(tekst, doe) {
+  const oud = JSON.stringify(data);
+  doe();
+  bewaar();
+  toast(tekst, () => { data = JSON.parse(oud); bewaar(); });
+}
+
+/* ---------- Hulpjes ---------- */
+function $(s) { return document.querySelector(s); }
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const geldFmt = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
+const geld = c => geldFmt.format(c / 100).replace('-', '−');
+const invoer = c => c ? (c / 100).toFixed(2) : '';
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const vandaag = () => iso(new Date());
+const alsDatum = s => { const [j, m, d] = s.split('-').map(Number); return new Date(j, m - 1, d || 1); };
+const datumTekst = (s, o) => alsDatum(s).toLocaleDateString('en-GB', o);
+const som = l => l.reduce((t, x) => t + x.bedrag, 0);
+const open = s => s.klaar ? 0 : s.bedrag - s.betaald;
+const catVan = id => data.cats.find(c => c.id === id) || data.cats.at(-1);
+const naamVan = id => data.mensen.find(p => p.id === id)?.naam || '';
+const kleur = c => `background:var(--s${c.kleur})`;
+const pct = (a, b) => { const p = a / b * 100; return p > 0 && p < 1 ? '<1%' : Math.round(p) + '%'; };
+const openSom = (k, p) => data.schulden.filter(s => s.kant === k && (!p || s.persoon === p)).reduce((t, s) => t + open(s), 0);
+
+/* "12,50", "1.234,50", "1,234.50" en "€ 12" naar centen; null als het geen bedrag is. */
+function leesBedrag(t) {
+  t = String(t).replace(/[€\s]/g, '');
+  if (!t) return 0;
+  if (/^\d{1,3}([.,]\d{3})+([.,]\d{1,2})?$/.test(t)) {
+    const m = t.match(/^(.*?)(?:[.,](\d{1,2}))?$/);
+    t = m[1].replace(/[.,]/g, '') + '.' + (m[2] || '0');
+  } else t = t.replace(',', '.');
+  if (!/^\d+(\.\d{0,2})?$/.test(t)) return null;
+  const c = Math.round(parseFloat(t) * 100);
+  return c <= 1e11 ? c : null;
+}
+function budgetVoor(m) {
+  const k = Object.keys(data.budgets).filter(x => x <= m).sort().at(-1);
+  return k ? data.budgets[k] : 0;
+}
+const grensVoor = (id, budget) => data.vast[id] || Math.round(budget * (data.delen[id] || 0) / 100);
+function dagNaam(s) {
+  if (s === vandaag()) return 'Today';
+  const g = new Date(); g.setDate(g.getDate() - 1);
+  if (s === iso(g)) return 'Yesterday';
+  return datumTekst(s, { weekday: 'long', day: 'numeric', month: 'long' });
+}
+let toastTimer;
+function toast(tekst, terug) {
+  const t = $('#toast');
+  t.textContent = tekst;
+  if (terug) {
+    const b = document.createElement('button');
+    b.textContent = 'Undo';
+    b.onclick = () => { t.textContent = ''; terug(); };
+    t.append(b);
+  } else t.append(Object.assign(document.createElement('span'), { style: 'width:10px' }));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.textContent = '', terug ? 7000 : 3500);
+}
+
+/* ---------- Schermen ---------- */
+let maand = vandaag().slice(0, 7);
+let pagina = ['uitgaven', 'schulden'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overzicht';
+let filter = '';          /* '', '_uit', '_in' of een soort */
+let kant = 'geven';
+let persoon = null;       /* geopende persoon op de schuldenpagina */
+
+const svg = p => `<svg class="icoon" viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></svg>`;
+const ICOON = {
+  plus: svg('M12 5v14M5 12h14'),
+  foto: svg('M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 10h8M8 14h5'),
+  links: svg('m15 5-7 7 7 7'), rechts: svg('m9 5 7 7-7 7'), vink: svg('m5 13 4 4L19 7'),
+};
+const maandKop = () => `<header class="kop">
+  <button class="pijl" data-action="maand" data-stap="-1" aria-label="Previous month">${ICOON.links}</button>
+  <h1>${datumTekst(maand + '-01', { month: 'long', year: 'numeric' })}</h1>
+  <button class="pijl" data-action="maand" data-stap="1" aria-label="Next month">${ICOON.rechts}</button></header>`;
+const actieBalk = (actie, tekst) => `<div class="acties">
+  <button class="knop" data-action="scan">${ICOON.foto}Screenshot</button>
+  <button class="knop hoofd" data-action="${actie}">${ICOON.plus}${tekst}</button></div>`;
+
+function teken() {
+  if (persoon && !data.mensen.some(p => p.id === persoon)) persoon = null;
+  document.querySelectorAll('.nav [data-page]').forEach(b =>
+    b.dataset.page === pagina ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('#main').innerHTML = { overzicht: tekenOverzicht, uitgaven: tekenTransacties, schulden: persoon ? tekenPersoon : tekenSchulden }[pagina]();
+}
+
+function tekenOverzicht() {
+  const lijst = data.uitgaven.filter(u => u.datum.startsWith(maand));
+  const totaal = som(lijst), inkomen = som(data.inkomsten.filter(u => u.datum.startsWith(maand)));
+  const budget = budgetVoor(maand), rest = budget - totaal;
+  let held;
+  if (!budget) {
+    held = `<section class="kaart held"><p class="zacht">Spent</p><p class="groot">${geld(totaal)}</p>
+      <p class="zacht">Set a monthly budget to see how much you have left.</p>
+      <p style="margin-top:14px"><button class="knop hoofd" data-action="instellingen">Set budget</button></p></section>`;
+  } else {
+    let tip = '';
+    if (maand === vandaag().slice(0, 7) && rest > 0) {
+      const nu = new Date(), dagen = new Date(nu.getFullYear(), nu.getMonth() + 1, 0).getDate() - nu.getDate() + 1;
+      tip = `<p class="tip">That is <strong>${geld(Math.floor(rest / dagen))}</strong> a day for ${dagen} more ${dagen === 1 ? 'day' : 'days'}.</p>`;
+    }
+    held = `<section class="kaart held"><p class="zacht">${rest < 0 ? 'Over budget' : 'Left to spend'}</p>
+      <p class="groot ${rest < 0 ? 'rood' : ''}">${geld(Math.abs(rest))}</p>
+      <div class="meter ${rest < 0 ? 'over' : ''}" role="img" aria-label="${pct(totaal, budget)} of your budget used"><i style="width:${Math.min(100, totaal / budget * 100)}%"></i></div>
+      <div class="onder"><span>${geld(totaal)} of ${geld(budget)}</span><strong>${pct(totaal, budget)} used</strong></div>${tip}</section>`;
+  }
+
+  const groepen = data.cats.map(c => ({ c, t: som(lijst.filter(u => u.cat === c.id)) })).filter(g => g.t > 0);
+  const verdeling = groepen.length ? `<section class="kaart"><h2>Where does your money go?</h2>
+    <div class="stapel">${groepen.map(g => `<button style="${kleur(g.c)};flex:${g.t} 1 0" data-licht="${g.c.id}" data-action="filter" data-cat="${g.c.id}" aria-label="${esc(g.c.naam)}: ${pct(g.t, totaal)}" title="${esc(g.c.naam)}: ${pct(g.t, totaal)}, ${geld(g.t)}"></button>`).join('')}</div>
+    <ul class="rijen">${[...groepen].sort((a, b) => b.t - a.t).map(g => {
+      const grens = grensVoor(g.c.id, budget), over = grens && g.t > grens;
+      const onder = grens ? `<small class="${over ? 'rood' : ''}">${over ? `${geld(g.t - grens)} over your ${geld(grens)} limit` : `${geld(grens - g.t)} left of ${geld(grens)}`}</small>` : '';
+      return `<li data-rij="${g.c.id}"><button class="rij" data-action="filter" data-cat="${g.c.id}"><span class="stip" style="${kleur(g.c)}"></span>
+        <span class="midden"><span class="naam">${esc(g.c.naam)}</span>${onder}</span><span class="num zacht">${geld(g.t)}</span><span class="pct num">${pct(g.t, totaal)}</span></button></li>`;
+    }).join('')}</ul></section>`
+    : `<section class="kaart leeg"><h2>No spending this month yet</h2><p>Add an expense yourself, or pick a screenshot of your banking app or a photo of a receipt.</p></section>`;
+
+  const tegels = `<div class="saldi">
+    <button data-action="filter" data-cat="_in"><span class="zacht">Income</span><b>${geld(inkomen)}</b></button>
+    <button data-action="filter" data-cat=""><span class="zacht">Income − spending</span><b class="${inkomen < totaal ? 'rood' : ''}">${geld(inkomen - totaal)}</b></button>
+    <button data-action="naar-schuld" data-kant="geven"><span class="zacht">I owe</span><b>${geld(openSom('geven'))}</b></button>
+    <button data-action="naar-schuld" data-kant="krijgen"><span class="zacht">Owed to me</span><b>${geld(openSom('krijgen'))}</b></button></div>`;
+  return maandKop() + `<div class="raster"><div class="kolom">${held}${tegels}</div><div class="kolom">${verdeling}</div></div>` + actieBalk('nieuwe-uitgave', 'Add');
+}
+
+function tekenTransacties() {
+  const inMaand = l => l.filter(u => u.datum.startsWith(maand));
+  const uit = filter === '_in' ? [] : inMaand(data.uitgaven).filter(u => !filter || filter === '_uit' || u.cat === filter);
+  const inn = !filter || filter === '_in' ? inMaand(data.inkomsten).map(u => ({ ...u, in: true })) : [];
+  const lijst = [...uit, ...inn].sort((a, b) => b.datum.localeCompare(a.datum) || b.id.localeCompare(a.id));
+  const dagen = new Map();
+  for (const u of lijst) dagen.set(u.datum, [...(dagen.get(u.datum) || []), u]);
+  const rij = u => {
+    const c = u.in ? null : catVan(u.cat);
+    return `<li><button class="rij" data-action="open-uitgave" data-id="${u.id}"><span class="stip ${u.in ? 'in' : ''}" ${c ? `style="${kleur(c)}"` : ''}></span>
+      <span class="midden"><span class="naam">${esc(u.naam || (c ? c.naam : 'Income'))}</span><small>${c ? esc(c.naam) : 'Income'}</small></span>
+      <span class="num ${u.in ? 'plus' : ''}">${u.in ? '+' : ''}${geld(u.bedrag)}</span></button></li>`;
+  };
+  const inhoud = lijst.length ? [...dagen].map(([d, l]) => {
+    const s = som(l.filter(u => !u.in));
+    return `<div class="dag"><span>${dagNaam(d)}</span><span class="num">${s ? geld(s) + ' spent' : ''}</span></div><ul class="rijen">${l.map(rij).join('')}</ul>`;
+  }).join('') : `<div class="leeg"><h2>Nothing here yet</h2><p>${filter ? 'No transactions of this kind this month.' : 'Add your first expense or income of this month.'}</p></div>`;
+  const optie = (w, t) => `<option value="${w}" ${w === filter ? 'selected' : ''}>${esc(t)}</option>`;
+  const totalen = [filter !== '_in' && `${geld(som(uit))} spent`, inn.length && `<span class="plus">+${geld(som(inn))}</span>`].filter(Boolean).join('<br>');
+  return maandKop() + `<div class="kop"><select id="filter" aria-label="Show" style="max-width:200px">${optie('', 'Everything')}${optie('_uit', 'All expenses')}${optie('_in', 'Income')}
+    <optgroup label="Category">${data.cats.map(c => optie(c.id, c.naam)).join('')}</optgroup></select>
+    <strong class="num totalen">${totalen}</strong></div><section class="kaart">${inhoud}</section>` + actieBalk('nieuwe-uitgave', 'Add');
+}
+
+function schuldRij(s, bijPersoon) {
+  const laat = s.tegen && !s.klaar && s.tegen < vandaag();
+  const richting = s.kant === 'geven' ? 'You owe' : 'Owes you';
+  const info = [bijPersoon ? s.nota && richting : s.nota && esc(s.nota), s.betaald && !s.klaar && `${geld(s.betaald)} of ${geld(s.bedrag)} paid back`,
+    s.tegen && !s.klaar && `${laat ? 'overdue since' : 'due'} ${datumTekst(s.tegen, { day: 'numeric', month: 'long' })}`].filter(Boolean).join(' · ');
+  const titel = bijPersoon ? esc(s.nota || richting) : esc(naamVan(s.persoon));
+  return `<li class="schuld ${s.klaar ? 'klaar' : ''}"><button class="vink" data-action="vink" data-id="${s.id}" aria-pressed="${s.klaar}" aria-label="${titel}: settled"><span>${ICOON.vink}</span></button>
+    <button class="rij" data-action="open-schuld" data-id="${s.id}"><span class="midden"><span class="naam">${titel}</span>${info ? `<small class="${laat ? 'rood' : ''}">${info}</small>` : ''}</span>
+    <strong class="num">${geld(s.klaar ? s.bedrag : open(s))}</strong></button></li>`;
+}
+function schuldLijst(lijst, leeg, bijPersoon) {
+  const nog = lijst.filter(s => !s.klaar).sort((a, b) => (a.tegen || '9').localeCompare(b.tegen || '9')), klaar = lijst.filter(s => s.klaar);
+  return `<section class="kaart">${nog.length ? `<ul class="rijen">${nog.map(s => schuldRij(s, bijPersoon)).join('')}</ul>` : leeg}</section>
+    ${klaar.length ? `<section class="kaart"><details><summary>Settled (${klaar.length})</summary><ul class="rijen">${klaar.map(s => schuldRij(s, bijPersoon)).join('')}</ul></details></section>` : ''}`;
+}
+
+function tekenSchulden() {
+  const leeg = `<div class="leeg"><h2>${kant === 'geven' ? 'You owe nobody' : 'Nobody owes you'}</h2><p>Add who, how much and what for. Tap the circle once it is paid.</p></div>`;
+  const mensen = [...data.mensen].sort((a, b) => a.naam.localeCompare(b.naam)).map(p => {
+    const net = openSom('krijgen', p.id) - openSom('geven', p.id);
+    return `<li><button class="rij" data-action="persoon" data-id="${p.id}"><span class="midden"><span class="naam">${esc(p.naam)}</span>
+      <small>${net > 0 ? 'owes you' : net < 0 ? 'you owe' : 'all settled'}</small></span>${net ? `<strong class="num">${geld(Math.abs(net))}</strong>` : ''}<span class="zacht pijltje">${ICOON.rechts}</span></button></li>`;
+  }).join('');
+  return `<header class="kop"><h1>Debts</h1></header>
+    <div class="saldi">
+      <button data-action="kant" data-kant="geven" aria-pressed="${kant === 'geven'}"><span class="zacht">I owe</span><b>${geld(openSom('geven'))}</b></button>
+      <button data-action="kant" data-kant="krijgen" aria-pressed="${kant === 'krijgen'}"><span class="zacht">Owed to me</span><b>${geld(openSom('krijgen'))}</b></button></div>
+    <div class="raster"><div class="kolom">${schuldLijst(data.schulden.filter(s => s.kant === kant), leeg)}</div>
+    <div class="kolom"><section class="kaart"><div class="kop"><h2>People</h2><button class="knop" data-action="nieuwe-persoon">${ICOON.plus}Person</button></div>
+      ${mensen ? `<ul class="rijen">${mensen}</ul>` : '<p class="uitleg">Add the people you share costs with. You then see per person who owes what.</p>'}</section></div></div>` + actieBalk('nieuwe-schuld', 'Debt');
+}
+
+function tekenPersoon() {
+  const naam = esc(naamVan(persoon)), geven = openSom('geven', persoon), krijgen = openSom('krijgen', persoon), net = krijgen - geven;
+  return `<header class="kop"><button class="pijl" data-action="persoon-dicht" aria-label="Back to debts">${ICOON.links}</button><h1 class="lang">${naam}</h1>
+      <button class="knop" data-action="open-persoon">Edit</button></header>
+    <section class="kaart held"><p class="zacht">${net > 0 ? `${naam} owes you` : net < 0 ? `You owe ${naam}` : 'All settled'}</p><p class="groot">${geld(Math.abs(net))}</p>
+      ${geven && krijgen ? `<p class="zacht">You owe ${geld(geven)} and get ${geld(krijgen)} back.</p>` : ''}
+      ${geven || krijgen ? '<p style="margin-top:12px"><button class="knop" data-action="alles-klaar">Settle everything</button></p>' : ''}</section>
+    ${schuldLijst(data.schulden.filter(s => s.persoon === persoon), `<div class="leeg"><h2>No open debts</h2><p>Add one with the button below.</p></div>`, true)}` + actieBalk('nieuwe-schuld', 'Debt');
+}
+
+function naar(p) { pagina = p; persoon = null; history.replaceState(null, '', '#' + p); teken(); scrollTo(0, 0); }
+
+/* ---------- Vensters ---------- */
+let bezigId = null;
+const catOpties = gekozen => data.cats.map(c => `<option value="${c.id}" ${c.id === gekozen ? 'selected' : ''}>${esc(c.naam)}</option>`).join('');
+const fout = (f, t) => { f.querySelector('.fout').textContent = t; };
+
+/* Keuzelijst met mensen, met een tekstveld dat verschijnt bij "New person". */
+function persoonVeld(gekozen, nieuweNaam = '') {
+  const nieuw = !gekozen && (!!nieuweNaam || !data.mensen.length);
+  return `<select data-persoon aria-label="Person"><option value="">Choose a person</option>
+    ${[...data.mensen].sort((a, b) => a.naam.localeCompare(b.naam)).map(p => `<option value="${p.id}" ${p.id === gekozen ? 'selected' : ''}>${esc(p.naam)}</option>`).join('')}
+    <option value="_nieuw" ${nieuw ? 'selected' : ''}>+ New person</option></select>
+    <input data-persoon-naam aria-label="Name of the new person" placeholder="Name" autocomplete="off" maxlength="60" value="${esc(nieuweNaam)}" ${nieuw ? '' : 'hidden'}>`;
+}
+/* Geeft { id } of { naam } terug, of null als er niets gekozen is. Maakt nog niemand aan. */
+function leesPersoon(vak) {
+  const w = vak.querySelector('[data-persoon]').value, n = vak.querySelector('[data-persoon-naam]').value.trim();
+  return w === '_nieuw' ? (n ? { naam: n } : null) : w ? { id: w } : null;
+}
+const persoonId = k => k.id || maakPersoon(k.naam).id;
+
+function toonType() {
+  const f = $('#frmUitgave'), inn = f.elements.type.value === 'in';
+  $('#catVeld').hidden = inn;
+  $('#naamLabel').textContent = inn ? 'Where from?' : 'What for?';
+  f.elements.naam.placeholder = inn ? 'For example: salary' : 'For example: pizza with friends';
+}
+function openUitgave(u, inn) {
+  const f = $('#frmUitgave'), v = f.elements;
+  bezigId = u?.id || null;
+  $('#titelUitgave').textContent = u ? 'Edit transaction' : 'New transaction';
+  f.querySelector('.weg').hidden = !u;
+  v.type.value = inn ? 'in' : 'uit';
+  v.cat.innerHTML = catOpties(u?.cat || (data.cats.some(c => c.id === filter) ? filter : 'eten'));
+  v.cat.dataset.zelf = u && !inn ? '1' : '';
+  v.bedrag.value = invoer(u?.bedrag);
+  v.naam.value = u?.naam || '';
+  v.datum.value = u?.datum || (maand === vandaag().slice(0, 7) ? vandaag() : maand + '-01');
+  toonType();
+  fout(f, '');
+  $('#dlgUitgave').showModal();
+  if (!u) v.bedrag.focus();
+}
+$('#frmUitgave').onchange = e => {
+  if (e.target.name === 'cat') e.target.dataset.zelf = '1';
+  if (e.target.name === 'type') toonType();
+};
+$('#frmUitgave').elements.naam.oninput = e => {
+  const s = $('#frmUitgave').elements.cat;
+  if (s.dataset.zelf) return;
+  const c = raadSoort(e.target.value, data.uitgaven);
+  if (c && data.cats.some(x => x.id === c)) s.value = c;
+};
+$('#frmUitgave').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target, v = f.elements, bedrag = leesBedrag(v.bedrag.value);
+  if (!bedrag) return fout(f, 'Enter an amount, for example 12.50.');
+  if (!isDatum(v.datum.value)) return fout(f, 'Choose a date.');
+  const u = { id: bezigId || nieuwId(), bedrag, naam: v.naam.value.trim(), datum: v.datum.value };
+  data.uitgaven = data.uitgaven.filter(x => x.id !== u.id);
+  data.inkomsten = data.inkomsten.filter(x => x.id !== u.id);
+  if (v.type.value === 'in') data.inkomsten.push(u);
+  else data.uitgaven.push({ ...u, cat: v.cat.value });
+  maand = u.datum.slice(0, 7);
+  $('#dlgUitgave').close();
+  bewaar();
+};
+
+function openSchuld(s) {
+  const f = $('#frmSchuld'), v = f.elements;
+  bezigId = s?.id || null;
+  $('#titelSchuld').textContent = s ? 'Edit debt' : 'New debt';
+  f.querySelector('.weg').hidden = !s;
+  v.kant.value = s?.kant || kant;
+  $('#schuldPersoon').innerHTML = persoonVeld(s?.persoon || persoon);
+  v.bedrag.value = invoer(s?.bedrag);
+  v.betaald.value = invoer(s?.betaald);
+  v.nota.value = s?.nota || '';
+  v.tegen.value = s?.tegen || '';
+  fout(f, '');
+  $('#dlgSchuld').showModal();
+}
+$('#frmSchuld').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target, v = f.elements, bedrag = leesBedrag(v.bedrag.value), betaald = leesBedrag(v.betaald.value), wie = leesPersoon($('#schuldPersoon'));
+  if (!wie) return fout(f, 'Choose a person, or add a new one.');
+  if (!bedrag) return fout(f, 'Enter an amount, for example 12.50.');
+  if (betaald === null || betaald > bedrag) return fout(f, '“Already paid back” cannot be more than the amount.');
+  const oud = data.schulden.find(x => x.id === bezigId);
+  const klaar = betaald === bedrag || !!(oud?.klaar && oud.bedrag === bedrag && oud.betaald === betaald);
+  const s = { id: bezigId || nieuwId(), kant: v.kant.value, persoon: persoonId(wie), bedrag, betaald, nota: v.nota.value.trim(), tegen: v.tegen.value, klaar };
+  data.schulden = oud ? data.schulden.map(x => x.id === bezigId ? s : x) : [...data.schulden, s];
+  kant = s.kant;
+  $('#dlgSchuld').close();
+  bewaar();
+};
+
+function openPersoon(p) {
+  const f = $('#frmPersoon');
+  bezigId = p?.id || null;
+  $('#titelPersoon').textContent = p ? 'Edit person' : 'New person';
+  f.querySelector('.weg').hidden = !p;
+  f.elements.naam.value = p?.naam || '';
+  fout(f, '');
+  $('#dlgPersoon').showModal();
+  f.elements.naam.focus();
+}
+$('#frmPersoon').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target, naam = f.elements.naam.value.trim();
+  if (!naam) return fout(f, 'Enter a name.');
+  if (data.mensen.some(p => p.id !== bezigId && p.naam.toLowerCase() === naam.toLowerCase())) return fout(f, 'You already have someone with that name.');
+  if (bezigId) data.mensen.find(p => p.id === bezigId).naam = naam;
+  else maakPersoon(naam);
+  $('#dlgPersoon').close();
+  bewaar();
+};
+
+let conceptCats = [];
+function openInst() {
+  const f = $('#frmInst');
+  conceptCats = data.cats.map(c => ({ ...c, eenheid: data.delen[c.id] ? '%' : '€', deel: data.delen[c.id] || invoer(data.vast[c.id]) }));
+  f.elements.budget.value = invoer(budgetVoor(maand));
+  $('#budgetLabel').textContent = 'Budget per month, from ' + datumTekst(maand + '-01', { month: 'long', year: 'numeric' });
+  $('#nieuweCat').value = '';
+  fout(f, '');
+  tekenDelen();
+  $('#dlgInst').showModal();
+}
+function tekenDelen() {
+  $('#verdeling').innerHTML = conceptCats.map(c => `<div class="deel"><span class="stip" style="${kleur(c)}"></span><span>${esc(c.naam)}<output class="num"></output></span>
+    <input inputmode="decimal" data-deel="${c.id}" value="${esc(c.deel)}" aria-label="Limit for ${esc(c.naam)}">
+    <select data-eenheid="${c.id}" aria-label="Unit for ${esc(c.naam)}">${['€', '%'].map(x => `<option ${x === c.eenheid ? 'selected' : ''}>${x}</option>`).join('')}</select>
+    ${STANDAARD_CATS.some(s => s.id === c.id) ? '<span></span>' : `<button type="button" class="kruis" data-action="cat-weg" data-id="${c.id}" aria-label="Delete ${esc(c.naam)}">×</button>`}</div>`).join('');
+  rekenDelen();
+}
+const leesPct = t => Number(String(t).replace(',', '.').replace('%', '').trim() || 0);
+function rekenDelen() {
+  const b = leesBedrag($('#frmInst').elements.budget.value) || 0;
+  let t = 0;
+  for (const c of conceptCats) {
+    const cent = c.eenheid === '€' ? leesBedrag(c.deel) || 0 : Math.round(b * (leesPct(c.deel) || 0) / 100);
+    t += cent;
+    $(`[data-deel="${c.id}"]`).closest('.deel').querySelector('output').textContent = !cent || !b ? '' : c.eenheid === '€' ? `${pct(cent, b)} of budget` : geld(cent);
+  }
+  const over = b && t > b;
+  $('#verdeeld').textContent = !t ? '' : !b ? `Your limits add up to ${geld(t)}.` : over ? `Your limits add up to ${geld(t)}, ${geld(t - b)} more than your budget.` : `${geld(t)} of ${geld(b)} divided, ${geld(b - t)} free.`;
+  $('#verdeeld').classList.toggle('rood', !!over);
+}
+$('#frmInst').oninput = e => {
+  const { deel, eenheid } = e.target.dataset;
+  if (deel) conceptCats.find(c => c.id === deel).deel = e.target.value;
+  if (eenheid) {
+    /* Reken de ingevulde grens mee om, zodat ze evenveel waard blijft. */
+    const c = conceptCats.find(x => x.id === eenheid), b = leesBedrag($('#frmInst').elements.budget.value), naarPct = e.target.value === '%';
+    if (c.eenheid === e.target.value) return;
+    const w = naarPct ? leesBedrag(c.deel) : leesPct(c.deel);
+    if (b && w) c.deel = naarPct ? String(Math.round(w / b * 1000) / 10) : invoer(Math.round(b * w / 100));
+    c.eenheid = e.target.value;
+    $(`[data-deel="${c.id}"]`).value = c.deel;
+  }
+  rekenDelen();
+};
+$('#nieuweCat').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); catErbij(); } };
+function catErbij() {
+  const n = $('#nieuweCat').value.trim();
+  if (!n) return;
+  if (conceptCats.some(c => c.naam.toLowerCase() === n.toLowerCase())) return fout($('#frmInst'), 'That category already exists.');
+  /* Er zijn acht goed te onderscheiden kleuren; daarna wordt een soort grijs. */
+  conceptCats.splice(-1, 0, { id: 'c-' + nieuwId(), naam: n, kleur: conceptCats.some(c => c.kleur === 8) ? 0 : 8, deel: '', eenheid: '€' });
+  $('#nieuweCat').value = '';
+  fout($('#frmInst'), '');
+  tekenDelen();
+}
+$('#frmInst').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target, b = leesBedrag(f.elements.budget.value), delen = {}, vast = {};
+  if (b === null) return fout(f, 'Enter a valid budget, for example 1200.');
+  for (const c of conceptCats) {
+    if (c.eenheid === '€') {
+      const w = leesBedrag(c.deel);
+      if (w === null) return fout(f, `Enter a valid amount for ${c.naam}, for example 150.`);
+      if (w) vast[c.id] = w;
+    } else {
+      const p = leesPct(c.deel);
+      if (!(p >= 0 && p <= 100)) return fout(f, `The percentage for ${c.naam} must be between 0 and 100.`);
+      if (p) delen[c.id] = p;
+    }
+  }
+  if (b !== budgetVoor(maand)) data.budgets[maand] = b;
+  data.delen = delen;
+  data.vast = vast;
+  data.cats = conceptCats.map(({ id, naam, kleur }) => ({ id, naam, kleur }));
+  data.uitgaven.forEach(u => { if (!data.cats.some(c => c.id === u.cat)) u.cat = 'overig'; });
+  if (filter && !filter.startsWith('_') && !data.cats.some(c => c.id === filter)) filter = '';
+  $('#dlgInst').close();
+  bewaar();
+};
+
+/* ---------- Screenshot ---------- */
+let scanNr = 0, vondsten = [], scanTekst = '', fotoUrls = [];
+const scanDoel = () => $('#frmScan').elements.doel.value;
+const isDubbel = v => (v.inkomst ? data.inkomsten : data.uitgaven).some(u => u.bedrag === v.bedrag && u.datum === v.datum && kern(u.naam) === kern(v.naam));
+
+async function startScan(bestanden) {
+  bestanden = [...bestanden].filter(b => b.type.startsWith('image/'));
+  if (!bestanden.length) return toast('Choose an image.');
+  const nr = ++scanNr, status = $('#scanStatus'), f = $('#frmScan');
+  vondsten = []; scanTekst = '';
+  fout(f, '');
+  $('#scanLijst').innerHTML = '';
+  $('#scanOpslaan').hidden = true;
+  f.elements.doel.value = pagina === 'schulden' ? 'schuld' : 'geld';
+  fotoUrls.forEach(u => URL.revokeObjectURL(u));
+  fotoUrls = bestanden.map(b => URL.createObjectURL(b));
+  $('#scanFotos').innerHTML = fotoUrls.map(u => `<img src="${u}" alt="Chosen screenshot">`).join('');
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  scanNr = nr;
+  $('#dlgScan').showModal();
+  status.innerHTML = '<span></span><div class="meter"><i style="width:0"></i></div>';
+  const meld = (t, p) => { if (nr === scanNr && status.querySelector('i')) { status.firstChild.textContent = t; status.querySelector('i').style.width = p * 100 + '%'; } };
+  meld('Getting the reader ready. The first time takes a little longer.', 0);
+  const gevonden = [];
+  try {
+    for (const [i, b] of bestanden.entries()) {
+      const rijen = await leesAfbeelding(b, p => meld(bestanden.length > 1 ? `Reading screenshot ${i + 1} of ${bestanden.length}` : 'Reading screenshot', (i + p) / bestanden.length));
+      if (nr !== scanNr) return;
+      scanTekst += rijen.join('\n') + '\n';
+      gevonden.push(...vindUitgaven(rijen, vandaag()));
+    }
+  } catch (err) {
+    if (nr !== scanNr) return;
+    console.error(err);
+    status.textContent = '';
+    return fout(f, navigator.onLine ? 'This image could not be read. Try another screenshot.' : 'The first time, you need internet to download the reader. Try again when you are online.');
+  }
+  vondsten = gevonden;
+  if (!vondsten.length) {
+    status.textContent = 'No amounts found. Try a sharper screenshot, or add it yourself.';
+    return;
+  }
+  tekenScan();
+}
+
+const heeftWoord = (tekst, woord) => (' ' + tekst.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ').includes(' ' + woord.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ');
+const lijktNaam = t => /^\p{Lu}[\p{L}'’-]+( \p{Lu}[\p{L}'’.-]*){1,3}$/u.test(t) && !raadSoort(t, []);
+
+/* Wie hoort bij dit bedrag? Eerst bekende mensen, dan iets wat op een naam lijkt. */
+function raadPersoon(v) {
+  const p = data.mensen.find(x => heeftWoord(v.naam, x.naam)) || (vondsten.length === 1 && data.mensen.find(x => heeftWoord(scanTekst, x.naam)));
+  if (p) return { id: p.id, nota: v.naam.toLowerCase() === p.naam.toLowerCase() ? '' : v.naam };
+  if (persoon) return { id: persoon, nota: v.naam };
+  if (!v.bon && lijktNaam(v.naam)) return { naam: v.naam, nota: '' };
+  return { nota: v.naam };
+}
+function tekenScan() {
+  if (!vondsten.length) return;
+  const schuld = scanDoel() === 'schuld';
+  $('#scanStatus').textContent = schuld ? 'Check who each amount is for. Only ticked items are added.' : 'Check that everything is right. Only ticked items are added.';
+  const datum = v => `<input type="date" data-v="datum" value="${v.datum}" aria-label="Date">`;
+  $('#scanLijst').innerHTML = vondsten.map(v => {
+    let aan = v.aan, merk = v.merk, naam = v.naam, rest;
+    if (schuld) {
+      const w = raadPersoon(v);
+      naam = w.nota;
+      aan = vondsten.length === 1 || !!(w.id || w.naam);
+      merk = '';
+      rest = `<select data-v="kant" aria-label="Direction"><option value="geven" ${kant === 'geven' ? 'selected' : ''}>I owe them</option><option value="krijgen" ${kant === 'krijgen' ? 'selected' : ''}>They owe me</option></select>
+        <div class="persoonveld">${persoonVeld(w.id, w.naam)}</div>`;
+    } else {
+      const c = raadSoort(v.naam, data.uitgaven), cat = v.inkomst ? '_in' : data.cats.some(x => x.id === c) ? c : 'overig';
+      if (isDubbel(v)) { aan = false; merk = 'You already have this one.'; }
+      rest = `<select data-v="cat" aria-label="Category"><option value="_in" ${cat === '_in' ? 'selected' : ''}>Income</option><optgroup label="Expense">${catOpties(cat)}</optgroup></select>${datum(v)}`;
+    }
+    return `<div class="vondst"><input type="checkbox" data-v="aan" ${aan ? 'checked' : ''} aria-label="Add this one">
+      <input data-v="naam" value="${esc(naam)}" maxlength="80" placeholder="What for?" aria-label="What for">
+      <span class="euro"><input data-v="bedrag" inputmode="decimal" value="${invoer(v.bedrag)}" aria-label="Amount"></span>
+      <div class="rest">${rest}</div>${merk ? `<p class="merk">${esc(merk)}</p>` : ''}</div>`;
+  }).join('');
+  telScan();
+}
+function telScan() {
+  const vakken = [...document.querySelectorAll('.vondst')];
+  vakken.forEach(v => v.classList.toggle('uit', !v.querySelector('[data-v=aan]').checked));
+  const n = vakken.filter(v => !v.classList.contains('uit')).length, k = $('#scanOpslaan'), w = scanDoel() === 'schuld' ? 'debt' : 'transaction';
+  k.hidden = !n;
+  k.textContent = `Add ${n} ${w}${n === 1 ? '' : 's'}`;
+}
+$('#frmScan').onchange = e => { fout($('#frmScan'), ''); e.target.name === 'doel' ? tekenScan() : telScan(); };
+$('#frmScan').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target, schuld = scanDoel() === 'schuld', nieuw = [];
+  for (const vak of document.querySelectorAll('.vondst:not(.uit)')) {
+    const w = n => vak.querySelector(`[data-v=${n}]`).value, bedrag = leesBedrag(w('bedrag')), naam = w('naam').trim();
+    const welke = naam ? `“${naam}”` : 'the item without a description';
+    if (!bedrag) return fout(f, `Check the amount of ${welke}.`);
+    if (schuld) {
+      const wie = leesPersoon(vak);
+      if (!wie) return fout(f, `Choose a person for ${welke}.`);
+      nieuw.push({ wie, kant: w('kant'), bedrag, nota: naam });
+    } else {
+      if (!isDatum(w('datum'))) return fout(f, `Check the date of ${welke}.`);
+      nieuw.push({ bedrag, naam, cat: w('cat'), datum: w('datum') });
+    }
+  }
+  if (!nieuw.length) return;
+  $('#dlgScan').close();
+  const n = nieuw.length, tekst = schuld ? (n === 1 ? 'Debt added.' : n + ' debts added.') : (n === 1 ? 'Transaction added.' : n + ' transactions added.');
+  metTerug(tekst, () => {
+    for (const { wie, cat, ...x } of nieuw) {
+      if (schuld) data.schulden.push({ id: nieuwId(), persoon: persoonId(wie), betaald: 0, tegen: '', klaar: false, ...x });
+      else if (cat === '_in') data.inkomsten.push({ id: nieuwId(), ...x });
+      else data.uitgaven.push({ id: nieuwId(), cat, ...x });
+    }
+    if (schuld) { pagina = 'schulden'; kant = nieuw.at(-1).kant; }
+    else maand = nieuw.map(u => u.datum).sort().at(-1).slice(0, 7);
+  });
+};
+$('#dlgScan').onclose = () => { if (!$('#dlgScan').open) scanNr++; };
+$('#bestand').onchange = e => { const b = [...e.target.files]; e.target.value = ''; if (b.length) startScan(b); };
+addEventListener('paste', e => { const b = [...(e.clipboardData?.files || [])]; if (b.some(x => x.type.startsWith('image/'))) { e.preventDefault(); startScan(b); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) startScan(e.dataTransfer.files); });
+
+/* ---------- Back-up ---------- */
+function backup() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+  a.download = `budget-backup-${vandaag()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+$('#backupBestand').onchange = async e => {
+  const b = e.target.files[0]; e.target.value = '';
+  if (!b) return;
+  let d = null;
+  try { d = schoon(JSON.parse(await b.text())); } catch { /* hieronder gemeld */ }
+  if (!d) return fout($('#frmInst'), 'This file is not a backup from this app.');
+  filter = '';
+  $('#dlgInst').close();
+  metTerug('Backup restored.', () => { data = d; });
+};
+
+/* ---------- Klikken ---------- */
+const acties = {
+  maand: b => { const d = alsDatum(maand + '-01'); d.setMonth(d.getMonth() + Number(b.dataset.stap)); maand = iso(d).slice(0, 7); teken(); },
+  filter: b => { filter = b.dataset.cat; naar('uitgaven'); },
+  kant: b => { kant = b.dataset.kant; teken(); },
+  'naar-schuld': b => { kant = b.dataset.kant; naar('schulden'); },
+  instellingen: openInst,
+  scan: () => $('#bestand').click(),
+  'nieuwe-uitgave': () => openUitgave(null, filter === '_in' && pagina === 'uitgaven'),
+  'open-uitgave': b => { const u = data.uitgaven.find(x => x.id === b.dataset.id); openUitgave(u || data.inkomsten.find(x => x.id === b.dataset.id), !u); },
+  'nieuwe-schuld': () => openSchuld(),
+  'open-schuld': b => openSchuld(data.schulden.find(s => s.id === b.dataset.id)),
+  'nieuwe-persoon': () => openPersoon(),
+  'open-persoon': () => openPersoon(data.mensen.find(p => p.id === persoon)),
+  persoon: b => { persoon = b.dataset.id; teken(); scrollTo(0, 0); },
+  'persoon-dicht': () => { persoon = null; teken(); },
+  'alles-klaar': () => metTerug(`Everything with ${naamVan(persoon)} is settled.`, () => data.schulden.forEach(s => { if (s.persoon === persoon) s.klaar = true; })),
+  vink: b => {
+    const s = data.schulden.find(x => x.id === b.dataset.id);
+    metTerug(`${naamVan(s.persoon)}: ${s.klaar ? 'open again' : 'settled'}.`, () => {
+      s.klaar = !s.klaar;
+      if (!s.klaar && s.betaald === s.bedrag) s.betaald = 0;
+    });
+  },
+  'wis-uitgave': () => { $('#dlgUitgave').close(); metTerug('Transaction deleted.', () => { for (const l of ['uitgaven', 'inkomsten']) data[l] = data[l].filter(x => x.id !== bezigId); }); },
+  'wis-schuld': () => { $('#dlgSchuld').close(); metTerug('Debt deleted.', () => { data.schulden = data.schulden.filter(x => x.id !== bezigId); }); },
+  'wis-persoon': () => {
+    const n = naamVan(bezigId), heeft = data.schulden.some(s => s.persoon === bezigId);
+    $('#dlgPersoon').close();
+    metTerug(`${n}${heeft ? ' and their debts' : ''} deleted.`, () => {
+      data.mensen = data.mensen.filter(p => p.id !== bezigId);
+      data.schulden = data.schulden.filter(s => s.persoon !== bezigId);
+    });
+  },
+  'cat-erbij': catErbij,
+  'cat-weg': b => { conceptCats = conceptCats.filter(c => c.id !== b.dataset.id); tekenDelen(); },
+  backup,
+  herstel: () => $('#backupBestand').click(),
+  sluit: b => b.closest('dialog').close(),
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-action], [data-page]');
+  if (b?.dataset.page) { if (b.dataset.page === 'uitgaven') filter = ''; return naar(b.dataset.page); }
+  if (b) return acties[b.dataset.action](b);
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'filter') { filter = e.target.value; teken(); }
+  if (e.target.matches('[data-persoon]')) {
+    const i = e.target.parentElement.querySelector('[data-persoon-naam]');
+    i.hidden = e.target.value !== '_nieuw';
+    if (!i.hidden) i.focus();
+  }
+});
+/* Een stuk van de balk aanwijzen licht de juiste rij uit. */
+document.addEventListener('pointerover', e => {
+  const id = e.target.dataset?.licht;
+  document.querySelectorAll('[data-rij]').forEach(r => r.classList.toggle('dim', !!id && r.dataset.rij !== id));
+});
+addEventListener('storage', e => { if (e.key === SLEUTEL) { data = laad(); teken(); } });
+
+/* ---------- Start ---------- */
+teken();
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(console.error);
+
+/* Screenshot die via de Android-knop "Delen" binnenkwam. */
+if (new URLSearchParams(location.search).has('gedeeld')) {
+  history.replaceState(null, '', location.pathname);
+  caches.open('gedeeld').then(async c => {
+    const bestanden = [];
+    for (const k of await c.keys()) { bestanden.push(await (await c.match(k)).blob()); await c.delete(k); }
+    if (bestanden.length) startScan(bestanden);
+  }).catch(console.error);
+}

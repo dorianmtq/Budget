@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Budget</title>
+<meta name="description" content="Keep track of your monthly budget, income, spending and debts.">
+<meta name="theme-color" content="#f4f6f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1110" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Budget">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="nav" aria-label="Main menu">
+  <button data-page="overzicht"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>Overview</button>
+  <button data-page="uitgaven"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Transactions</button>
+  <button data-page="schulden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4M20 16H5l4 4"/></svg>Debts</button>
+  <button data-action="instellingen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>Budget</button>
+</nav>
+
+<main id="main"></main>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<input type="file" id="bestand" accept="image/*" multiple hidden>
+<input type="file" id="backupBestand" accept=".json,application/json" hidden>
+
+<!-- Expense or income -->
+<dialog id="dlgUitgave" aria-labelledby="titelUitgave">
+  <form id="frmUitgave" novalidate>
+    <h2 id="titelUitgave">Transaction</h2>
+    <fieldset class="keuze">
+      <legend class="sr">Type</legend>
+      <label><input type="radio" name="type" value="uit"><span>Expense</span></label>
+      <label><input type="radio" name="type" value="in"><span>Income</span></label>
+    </fieldset>
+    <label>Amount<span class="euro"><input name="bedrag" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
+    <label><span id="naamLabel">What for?</span><input name="naam" autocomplete="off" maxlength="80"></label>
+    <label id="catVeld">Category<select name="cat"></select></label>
+    <label>Date<input name="datum" type="date"></label>
+    <p class="fout" role="alert"></p>
+    <div class="knoppen">
+      <button type="button" class="weg" data-action="wis-uitgave">Delete</button>
+      <button type="button" data-action="sluit">Cancel</button>
+      <button class="hoofd">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Debt -->
+<dialog id="dlgSchuld" aria-labelledby="titelSchuld">
+  <form id="frmSchuld" novalidate>
+    <h2 id="titelSchuld">Debt</h2>
+    <fieldset class="keuze">
+      <legend class="sr">Direction</legend>
+      <label><input type="radio" name="kant" value="geven"><span>I owe them</span></label>
+      <label><input type="radio" name="kant" value="krijgen"><span>They owe me</span></label>
+    </fieldset>
+    <div class="persoonveld" id="schuldPersoon"></div>
+    <div class="twee">
+      <label>Amount<span class="euro"><input name="bedrag" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
+      <label>Already paid back<span class="euro"><input name="betaald" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
+    </div>
+    <label>What for? (optional)<input name="nota" autocomplete="off" maxlength="80"></label>
+    <label>Due date (optional)<input name="tegen" type="date"></label>
+    <p class="fout" role="alert"></p>
+    <div class="knoppen">
+      <button type="button" class="weg" data-action="wis-schuld">Delete</button>
+      <button type="button" data-action="sluit">Cancel</button>
+      <button class="hoofd">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Person -->
+<dialog id="dlgPersoon" aria-labelledby="titelPersoon">
+  <form id="frmPersoon" novalidate>
+    <h2 id="titelPersoon">Person</h2>
+    <label>Name<input name="naam" autocomplete="off" maxlength="60"></label>
+    <p class="fout" role="alert"></p>
+    <div class="knoppen">
+      <button type="button" class="weg" data-action="wis-persoon">Delete</button>
+      <button type="button" data-action="sluit">Cancel</button>
+      <button class="hoofd">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Budget and settings -->
+<dialog id="dlgInst" aria-labelledby="titelInst">
+  <form id="frmInst" novalidate>
+    <h2 id="titelInst">Budget</h2>
+    <label><span id="budgetLabel">Budget per month</span><span class="euro"><input name="budget" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
+    <p class="uitleg">Applies from this month on, until you change it.</p>
+    <h3>Limit per category</h3>
+    <p class="uitleg">Set a limit in euros or as a percentage of your budget. Leave it empty for no limit.</p>
+    <div id="verdeling"></div>
+    <p id="verdeeld" class="uitleg"></p>
+    <div class="nieuwecat"><input id="nieuweCat" maxlength="24" placeholder="New category" aria-label="New category"><button type="button" data-action="cat-erbij">Add</button></div>
+    <p class="fout" role="alert"></p>
+    <div class="knoppen">
+      <button type="button" data-action="sluit">Cancel</button>
+      <button class="hoofd">Save</button>
+    </div>
+    <details>
+      <summary>Back up or move your data</summary>
+      <p class="uitleg">Your data is stored on this device only. Save a backup now and then, or use one to move everything to another device.</p>
+      <div class="knoppen links">
+        <button type="button" data-action="backup">Save backup</button>
+        <button type="button" data-action="herstel">Restore backup</button>
+      </div>
+    </details>
+  </form>
+</dialog>
+
+<!-- Screenshot -->
+<dialog id="dlgScan" aria-labelledby="titelScan">
+  <form id="frmScan" novalidate>
+    <h2 id="titelScan">Read screenshot</h2>
+    <fieldset class="keuze">
+      <legend class="sr">Add as</legend>
+      <label><input type="radio" name="doel" value="geld"><span>Transactions</span></label>
+      <label><input type="radio" name="doel" value="schuld"><span>Debts</span></label>
+    </fieldset>
+    <div id="scanFotos"></div>
+    <div id="scanStatus" role="status"></div>
+    <div id="scanLijst"></div>
+    <p class="fout" role="alert"></p>
+    <div class="knoppen">
+      <button type="button" data-action="sluit">Cancel</button>
+      <button class="hoofd" id="scanOpslaan" hidden>Add</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="herkenning.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
