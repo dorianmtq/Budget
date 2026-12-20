@@ -30,6 +30,7 @@ async function maakKlaar(bestand) {
   x.imageSmoothingQuality = 'high';
   x.drawImage(b, 0, 0, c.width, c.height);
   const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+  c.kleur = new Uint8ClampedArray(p);
   let t = 0;
   for (let i = 0; i < p.length; i += 4) { const g = p[i] * .3 + p[i + 1] * .59 + p[i + 2] * .11; p[i] = g; t += g; }
   const donker = t / (p.length / 4) < 115;
@@ -43,19 +44,41 @@ async function leesAfbeelding(bestand, voortgang) {
   const w = await maakLezer();
   opVoortgang = voortgang;
   const { data } = await w.recognize(doek);
-  return maakRijen(data.words.filter(x => x.confidence > 20));
+  const woorden = data.words.filter(x => x.confidence > 20);
+  for (const x of woorden) if (/\d/.test(x.text)) x.kleur = kleurVan(doek, x.bbox);
+  return maakRijen(woorden);
+}
+
+/* Veel bank-apps tonen inkomsten in het groen en uitgaven in het rood.
+   De lezer ziet alleen grijs, dus de kleur halen we uit de originele afbeelding. */
+function kleurVan(doek, b) {
+  const p = doek.kleur, br = doek.width;
+  let n = 0, gekleurd = 0, rs = 0, gs = 0, bs = 0;
+  for (let y = Math.max(0, b.y0); y < Math.min(doek.height, b.y1); y++)
+    for (let x = Math.max(0, b.x0); x < Math.min(br, b.x1); x++) {
+      const i = (y * br + x) * 4, r = p[i], g = p[i + 1], bl = p[i + 2];
+      n++;
+      if (Math.max(r, g, bl) - Math.min(r, g, bl) > 45) { gekleurd++; rs += r; gs += g; bs += bl; }
+    }
+  if (!n || gekleurd < n * .04) return null;
+  const r = rs / gekleurd, g = gs / gekleurd, bl = bs / gekleurd;
+  if (g > r * 1.15 && g >= bl * .9) return 'groen';
+  if (r > g * 1.4 && r > bl * 1.3) return 'rood';
+  return null;
 }
 
 /* Woorden op dezelfde hoogte horen samen: winkelnaam links, bedrag rechts. */
 function maakRijen(woorden) {
   const rijen = [];
-  const w = woorden.map(x => ({ t: x.text, x: x.bbox.x0, m: (x.bbox.y0 + x.bbox.y1) / 2, h: x.bbox.y1 - x.bbox.y0 })).sort((a, b) => a.m - b.m);
+  const w = woorden.map(x => ({ t: x.text, k: x.kleur, x: x.bbox.x0, m: (x.bbox.y0 + x.bbox.y1) / 2, h: x.bbox.y1 - x.bbox.y0 })).sort((a, b) => a.m - b.m);
   for (const k of w) {
     const r = rijen.at(-1);
     if (r && Math.abs(k.m - r.m) < Math.max(k.h, r.h) * .5) { r.w.push(k); r.m = r.w.reduce((s, a) => s + a.m, 0) / r.w.length; r.h = Math.max(r.h, k.h); }
     else rijen.push({ m: k.m, h: k.h, w: [k] });
   }
-  return rijen.map(r => r.w.sort((a, b) => a.x - b.x).map(a => a.t).join(' '));
+  const uit = rijen.map(r => r.w.sort((a, b) => a.x - b.x).map(a => a.t).join(' '));
+  uit.kleuren = rijen.map(r => r.w.findLast(a => a.k)?.k || null);
+  return uit;
 }
 
 /* ---------- Datums ---------- */
@@ -105,6 +128,8 @@ const RE_TOTAAL = /\b(totaal|total|te betalen|à payer|amount due|totaalbedrag)\
 const RE_GEEN_TOTAAL = /\b(sub\s?-?tot\w*|btw|tva|vat|korting|excl\w*|aantal)\b/i;
 const RE_WEEKDAG = /\b(maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|ma|di|wo|do|vr|za|zo)\b\.?/gi;
 const letters = t => (t.match(/[a-zà-ÿ]/gi) || []).length;
+const RE_INKOMST = /(?:^|[^a-zà-ÿ])(salaris|salary|loon|wedde|vakantiegeld|eindejaarspremie|uitkering|werkloosheid|ziekte-?uitkering|kinderbijslag|groeipakket|studietoelage|terugbetaling|terugbetaald|refund|teruggave|restitutie|belastingteruggave|rente|interest|cashback|ontvangen|received|storting|gestort|deposit|bijschrijving|overschrijving van|overboeking van|instant overschrijving van|van rekening|van:|from:|virement reçu|remboursement|salaire)(?![a-zà-ÿ])/i;
+const RE_UITGAVE = /(?:^|[^a-zà-ÿ])(betaling|kaartbetaling|bancontact|maestro|visa|mastercard|debit ?card|domicili[eë]ring|aankoop|geldopname|opname|withdrawal|payment to|aan:|to:|overschrijving naar|overboeking naar|naar rekening|betaald|paid|achat|paiement)(?![a-zà-ÿ])/i;
 
 function netjes(t) {
   return t.replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, ' ').replace(/[€|_~«»<>=*©®°\\]/g, ' ')
@@ -113,11 +138,12 @@ function netjes(t) {
 }
 
 function vindUitgaven(regels, nu) {
-  const r = regels.map(t => {
+  const kleuren = regels.kleuren || [];
+  const r = regels.map((t, n) => {
     const d = vindDatum(t, nu), zonder = d ? t.replace(d.hit, ' ') : t;
     const b = vindBedragen(zonder);
     const rest = netjes(b.reduce((s, x) => s.replace(x.hit, ' '), zonder));
-    return { t, datum: d?.datum, b, rest, kopDatum: !!d && !b.length && letters(rest.replace(RE_WEEKDAG, '')) < 3 };
+    return { t, datum: d?.datum, b, rest, kleur: kleuren[n], kopDatum: !!d && !b.length && letters(rest.replace(RE_WEEKDAG, '')) < 3 };
   });
 
   /* Kassaticket of betaalbevestiging: één totaal. */
@@ -152,13 +178,21 @@ function vindUitgaven(regels, nu) {
     for (let k = n + 1; !eigen && k < r.length && k <= n + 2 && !r[k].b.length && !(koppen && r[k].kopDatum); k++) eigen = r[k].datum;
     if (!eigen && !koppen && n - 1 > gebruikt && r[n - 1] && !r[n - 1].b.length) eigen = r[n - 1].datum;
     const b = x.b[0];
-    uit.push({ naam, bedrag: b.bedrag, datum: eigen || datum || nu, teken: b.teken, aan: true });
+    const omgeving = [r[n - 1], x, r[n + 1]].filter(y => y && (y === x || !y.b.length)).map(y => y.t).join(' ');
+    uit.push({ naam, bedrag: b.bedrag, datum: eigen || datum || nu, teken: b.teken, kleur: x.kleur, woordIn: RE_INKOMST.test(omgeving), woordUit: RE_UITGAVE.test(omgeving), aan: true });
   });
-  const min = uit.filter(u => u.teken === '-').length;
+  /* Inkomst of uitgave? Eerst het teken, dan de kleur, dan woorden zoals "salaris" of "betaling". */
+  const min = uit.filter(u => u.teken === '-').length, plus = uit.filter(u => u.teken === '+').length;
   for (const u of uit) {
-    if (u.teken === '+') { u.inkomst = true; u.merk = 'Looks like money you received.'; }
-    else if (!u.teken && min >= uit.length / 2) { u.inkomst = true; u.aan = false; u.merk = 'No minus sign found, so this may be money you received.'; }
-    delete u.teken;
+    if (u.teken === '+') { u.inkomst = true; u.merk = 'Has a plus sign: money you received.'; }
+    else if (u.teken === '-') { /* uitgave */ }
+    else if (u.kleur === 'groen') { u.inkomst = true; u.merk = 'Amount is green: money you received.'; }
+    else if (u.kleur === 'rood') { /* uitgave */ }
+    else if (u.woordIn && !u.woordUit) { u.inkomst = true; u.merk = 'Looks like money you received (salary, refund, transfer in…).'; }
+    else if (u.woordUit) { /* uitgave */ }
+    else if (min && min >= uit.length / 2) { u.inkomst = true; u.merk = 'No minus sign, unlike the others: probably money you received.'; }
+    else if (plus && plus >= uit.length / 2) { /* zonder plus tussen plussen: uitgave */ }
+    delete u.teken; delete u.kleur; delete u.woordIn; delete u.woordUit;
   }
   return uit;
 }
