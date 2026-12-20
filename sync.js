@@ -1,0 +1,268 @@
+'use strict';
+
+/* ---------- Account en synchroniseren (Firebase) ----------
+   Inloggen gaat via Firebase Authentication, de gegevens staan in Firestore in budgets/<jouw id>.
+   Alleen jij kan dat document lezen of schrijven (zie de regels in Firestore).
+   Elke wijziging wordt per item samengevoegd met wat er online staat, dus aanpassingen
+   op je gsm en pc tegelijk gaan niet verloren. */
+
+const CLOUD = {
+  apiKey: 'AIzaSyAboK0r4oX-x0XGAZhTHx6YDD4uORI0diE',  /* Firebase → Project settings → General → Web API Key */
+  projectId: 'dodo-budget-a4f6e',  /* Firebase → Project settings → General → Project ID */
+};
+
+const SESSIE = 'mijn-budget-sessie', BASIS = 'mijn-budget-basis';
+const klaarVoorCloud = () => !!(CLOUD.apiKey && CLOUD.projectId);
+const leesJson = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+let sessie = leesJson(SESSIE);
+let syncStatus = sessie ? 'wacht' : 'uit', laatsteSync = 0, bezig = null, nogEens = false, syncTimer;
+
+class CloudFout extends Error { constructor(code, status) { super(code); this.code = code; this.status = status; } }
+
+async function vraag(url, opties = {}) {
+  let r;
+  try { r = await fetch(url, opties); }
+  catch { throw new CloudFout('NETWORK'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new CloudFout(String(j.error?.message || j.error?.status || r.status).split(' ')[0], j.error?.status || r.status);
+  return j;
+}
+
+/* ---------- Inloggen ---------- */
+const AUTH = 'https://identitytoolkit.googleapis.com/v1/accounts:';
+const postJson = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+function bewaarSessie(j, email) {
+  sessie = { email: j.email || email, uid: j.localId || j.user_id, id: j.idToken || j.id_token, ververs: j.refreshToken || j.refresh_token,
+    tot: Date.now() + (Number(j.expiresIn || j.expires_in) || 3600) * 1000 };
+  localStorage.setItem(SESSIE, JSON.stringify(sessie));
+}
+async function meldAan(soort, email, wachtwoord) {
+  const j = await vraag(`${AUTH}${soort === 'nieuw' ? 'signUp' : 'signInWithPassword'}?key=${CLOUD.apiKey}`,
+    postJson({ email, password: wachtwoord, returnSecureToken: true }));
+  localStorage.removeItem(BASIS);
+  bewaarSessie(j, email);
+  syncStatus = 'wacht';
+  return sync();
+}
+async function token() {
+  if (sessie.tot - 60000 > Date.now()) return sessie.id;
+  const j = await vraag(`https://securetoken.googleapis.com/v1/token?key=${CLOUD.apiKey}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: sessie.ververs }),
+  });
+  bewaarSessie(j, sessie.email);
+  return sessie.id;
+}
+const wachtwoordVergeten = email => vraag(`${AUTH}sendOobCode?key=${CLOUD.apiKey}`, postJson({ requestType: 'PASSWORD_RESET', email }));
+
+/* ---------- Firestore ---------- */
+const docUrl = () => `https://firestore.googleapis.com/v1/projects/${CLOUD.projectId}/databases/(default)/documents/budgets/${sessie.uid}`;
+async function haalOnline() {
+  try {
+    const j = await vraag(docUrl(), { headers: { Authorization: 'Bearer ' + await token() } });
+    return { d: schoon(JSON.parse(j.fields?.data?.stringValue || 'null')), tijd: j.updateTime };
+  } catch (e) {
+    if (e.status === 'NOT_FOUND' || e.status === 404) return { d: null, tijd: null };
+    throw e;
+  }
+}
+async function zetOnline(d, tijd) {
+  const voorwaarde = tijd ? `currentDocument.updateTime=${encodeURIComponent(tijd)}` : 'currentDocument.exists=false';
+  const j = await vraag(`${docUrl()}?${voorwaarde}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await token() },
+    body: JSON.stringify({ fields: { data: { stringValue: JSON.stringify(d) }, bijgewerkt: { timestampValue: new Date().toISOString() } } }),
+  });
+  return j.updateTime;
+}
+
+/* ---------- Samenvoegen ----------
+   basis = wat dit toestel de vorige keer online zag. Is een item alleen hier of alleen online veranderd,
+   dan wint die verandering. Is het op beide veranderd, dan wint dit toestel; een wijziging wint van verwijderen. */
+const geordend = x => x && typeof x === 'object' ? (Array.isArray(x) ? x.map(geordend) : Object.fromEntries(Object.keys(x).sort().map(k => [k, geordend(x[k])]))) : x;
+const zelfde = (a, b) => JSON.stringify(geordend(a)) === JSON.stringify(geordend(b));
+function kies(b, l, r) {
+  if (zelfde(l, r) || zelfde(r, b)) return l;
+  if (zelfde(l, b)) return r;
+  return l === undefined ? r : l;
+}
+function voegLijst(b = [], l = [], r = []) {
+  const per = x => new Map(x.map(i => [i.id, i])), B = per(b), L = per(l), R = per(r);
+  const ids = [...new Set([...L.keys(), ...R.keys()])];
+  return ids.map(id => kies(B.get(id), L.get(id), R.get(id))).filter(Boolean);
+}
+function voegMap(b = {}, l = {}, r = {}) {
+  const uit = {};
+  for (const k of new Set([...Object.keys(l), ...Object.keys(r)])) { const v = kies(b[k], l[k], r[k]); if (v !== undefined) uit[k] = v; }
+  return uit;
+}
+function samenvoegen(b, l, r) {
+  b ||= leegData();
+  const d = { versie: l.versie };
+  for (const k of ['budgets', 'delen', 'vast']) d[k] = voegMap(b[k], l[k], r[k]);
+  for (const k of ['cats', 'uitgaven', 'inkomsten', 'mensen', 'schulden']) d[k] = voegLijst(b[k], l[k], r[k]);
+  /* Een soort heeft ofwel een vast bedrag ofwel een percentage. */
+  for (const id of Object.keys(d.vast)) if (id in d.delen) zelfde(l.vast[id], d.vast[id]) ? delete d.delen[id] : delete d.vast[id];
+  return schoon(d) || l;
+}
+
+/* ---------- Synchroniseren ---------- */
+async function sync() {
+  if (!sessie || !klaarVoorCloud()) return;
+  if (bezig) { nogEens = true; return bezig; }
+  bezig = (async () => {
+    syncStatus = 'bezig'; toonSync();
+    try {
+      for (let poging = 0; ; poging++) {
+        const online = await haalOnline(), basis = leesJson(BASIS);
+        const voor = JSON.stringify(data);
+        const nieuw = online.d ? samenvoegen(basis, data, online.d) : data;
+        if (!zelfde(nieuw, online.d)) {
+          try { await zetOnline(nieuw, online.tijd); }
+          catch (e) { if (['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'NOT_FOUND', 409].includes(e.status) && poging < 4) continue; throw e; }
+        }
+        localStorage.setItem(BASIS, JSON.stringify(nieuw));
+        /* Neem het samengevoegde resultaat over. Wat je intussen op dit toestel veranderde, blijft staan en gaat straks online. */
+        let hier = nieuw;
+        if (JSON.stringify(data) !== voor) { hier = samenvoegen(JSON.parse(voor), data, nieuw); nogEens = true; }
+        if (!zelfde(hier, data)) {
+          data = hier;
+          try { localStorage.setItem(SLEUTEL, JSON.stringify(data)); } catch { /* bewaard bij de volgende wijziging */ }
+          teken();
+        }
+        break;
+      }
+      syncStatus = 'ok'; laatsteSync = Date.now();
+    } catch (e) {
+      console.warn('Sync', e);
+      const is = (...l) => l.includes(e.code) || l.includes(e.status);
+      if (is('TOKEN_EXPIRED', 'USER_DISABLED', 'USER_NOT_FOUND', 'INVALID_REFRESH_TOKEN', 'UNAUTHENTICATED', 401)) syncStatus = 'opnieuw';
+      else if (is('PERMISSION_DENIED', 403)) syncStatus = 'regels';
+      else syncStatus = e.code === 'NETWORK' || !navigator.onLine ? 'offline' : 'fout';
+    } finally {
+      bezig = null; toonSync();
+      if (nogEens) { nogEens = false; planSync(500); }
+    }
+  })();
+  return bezig;
+}
+function planSync(ms = 1200) { clearTimeout(syncTimer); if (sessie) syncTimer = setTimeout(sync, ms); }
+
+/* Elke keer dat de app iets bewaart, gaat het ook online. */
+const bewaarLokaal = bewaar;
+bewaar = function () { bewaarLokaal(); planSync(); };
+
+addEventListener('online', () => planSync(200));
+addEventListener('focus', () => planSync(200));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) planSync(200); });
+setInterval(() => { if (!document.hidden) sync(); }, 30000);
+
+async function logUit() {
+  clearTimeout(syncTimer);
+  await sync().catch(() => {});
+  sessie = null; syncStatus = 'uit';
+  for (const k of [SESSIE, BASIS, SLEUTEL]) localStorage.removeItem(k);
+  data = leegData();
+  teken(); toonSync();
+}
+
+/* ---------- Scherm ---------- */
+function syncTekst() {
+  if (!klaarVoorCloud()) return 'Accounts are not set up yet.';
+  if (!sessie) return 'Not logged in. Your data is only on this device.';
+  return {
+    wacht: 'Syncing soon…', bezig: 'Syncing…',
+    ok: `Synced${laatsteSync ? ' at ' + new Date(laatsteSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''}.`,
+    offline: 'Offline. Your changes are saved here and will sync when you are online.',
+    opnieuw: 'Please log out and log in again to keep syncing.',
+    regels: 'Sync is blocked. Check the Firestore rules in Firebase.',
+    fout: 'Could not sync right now. It will try again.',
+  }[syncStatus] || '';
+}
+function toonSync() {
+  for (const el of document.querySelectorAll('[data-sync]')) el.textContent = syncTekst();
+  const k = $('#accountKnop');
+  if (k) k.textContent = sessie ? 'Account' : 'Log in or create account';
+}
+
+const FOUTEN = {
+  EMAIL_EXISTS: 'There is already an account with this email. Log in instead.',
+  EMAIL_NOT_FOUND: 'Wrong email or password.', INVALID_PASSWORD: 'Wrong email or password.', INVALID_LOGIN_CREDENTIALS: 'Wrong email or password.',
+  INVALID_EMAIL: 'This email address is not valid.', MISSING_EMAIL: 'Enter your email address.', MISSING_PASSWORD: 'Enter a password.',
+  WEAK_PASSWORD: 'Choose a password of at least 6 characters.', TOO_MANY_ATTEMPTS_TRY_LATER: 'Too many tries. Wait a few minutes and try again.',
+  USER_DISABLED: 'This account has been switched off.', OPERATION_NOT_ALLOWED: 'Email login is not switched on in Firebase yet.',
+  NETWORK: 'No internet connection. Try again when you are online.',
+};
+const foutTekst = e => FOUTEN[e.code] || `Something went wrong (${e.code}). Try again.`;
+
+function openAccount() {
+  const f = $('#frmAccount');
+  fout(f, '');
+  f.reset();
+  f.elements.soort.value = 'in';
+  tekenAccount();
+  $('#dlgAccount').showModal();
+}
+function tekenAccount() {
+  const f = $('#frmAccount'), ingelogd = !!sessie, nieuw = f.elements.soort.value === 'nieuw';
+  $('#accountUit').hidden = ingelogd;
+  $('#accountIn').hidden = !ingelogd;
+  for (const el of $('#accountUit').querySelectorAll('input')) el.disabled = ingelogd;
+  if (ingelogd) $('#accountEmail').textContent = sessie.email;
+  f.elements.wachtwoord.autocomplete = nieuw ? 'new-password' : 'current-password';
+  $('#accountHoofd').textContent = nieuw ? 'Create account' : 'Log in';
+  $('#accountHoofd').hidden = ingelogd;
+  $('#accountUitleg').textContent = nieuw
+    ? 'Your account keeps your budget the same on your phone and PC. Anything already on this device is added to it.'
+    : 'Log in with the same email and password on each device. Anything already on this device is added to your account.';
+  $('#vergeten').hidden = nieuw;
+  toonSync();
+}
+$('#frmAccount').onchange = e => { if (e.target.name === 'soort') { fout($('#frmAccount'), ''); tekenAccount(); } };
+$('#frmAccount').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target;
+  if (sessie) return;
+  if (!klaarVoorCloud()) return fout(f, 'Accounts are not set up yet.');
+  const email = f.elements.email.value.trim(), ww = f.elements.wachtwoord.value, k = $('#accountHoofd');
+  if (!email) return fout(f, 'Enter your email address.');
+  if (ww.length < 6) return fout(f, 'Your password needs at least 6 characters.');
+  k.disabled = true; fout(f, '');
+  try {
+    await meldAan(f.elements.soort.value, email, ww);
+    for (const d of document.querySelectorAll('dialog[open]')) d.close();
+    toast(f.elements.soort.value === 'nieuw' ? 'Account created. Log in with it on your other devices.' : 'Logged in. Your data is synced.');
+  } catch (err) { fout(f, foutTekst(err)); }
+  finally { k.disabled = false; }
+};
+Object.assign(acties, {
+  account: () => openAccount(),
+  'sync-nu': () => sync(),
+  vergeten: async () => {
+    const f = $('#frmAccount'), email = f.elements.email.value.trim();
+    if (!email) return fout(f, 'Enter your email address first, then tap "Forgot password?" again.');
+    try { await wachtwoordVergeten(email); fout(f, ''); toast('If this email has an account, you will get an email to choose a new password.'); }
+    catch (err) { fout(f, foutTekst(err)); }
+  },
+  uitloggen: async () => {
+    for (const d of document.querySelectorAll('dialog[open]')) d.close();
+    await logUit();
+    toast('Logged out. Your data is safe in your account.');
+  },
+  'account-later': () => { localStorage.setItem('mijn-budget-geen-account', '1'); teken(); },
+});
+
+/* Uitnodiging op het overzicht zolang je niet ingelogd bent. */
+const tekenZonderAccount = teken;
+teken = function () {
+  tekenZonderAccount();
+  if (!sessie && klaarVoorCloud() && pagina === 'overzicht' && !localStorage.getItem('mijn-budget-geen-account')) {
+    $('#main').insertAdjacentHTML('beforeend', `<section class="kaart uitnodiging"><h2>Same budget on your phone and PC</h2>
+      <p class="uitleg">Create a free account and log in on each device. Everything stays in sync.</p>
+      <div class="knoppen links"><button class="knop hoofd" data-action="account">Create account or log in</button><button class="knop" data-action="account-later">Not now</button></div></section>`);
+  }
+  toonSync();
+};
+
+teken();
+if (sessie) sync();
