@@ -96,6 +96,7 @@
 <dialog id="dlgInst" aria-labelledby="titelInst">
   <form id="frmInst" novalidate>
     <h2 id="titelInst">Budget</h2>
+    <div class="accountrij"><p class="uitleg" data-sync></p><button type="button" class="knop" id="accountKnop" data-action="account">Account</button></div>
     <label><span id="budgetLabel">Budget per month</span><span class="euro"><input name="budget" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
     <p class="uitleg">Applies from this month on, until you change it.</p>
     <h3>Limit per category</h3>
@@ -110,12 +111,44 @@
     </div>
     <details>
       <summary>Back up or move your data</summary>
-      <p class="uitleg">Your data is stored on this device only. Save a backup now and then, or use one to move everything to another device.</p>
+      <p class="uitleg">Save a backup now and then, or use one to move everything to another device. With an account, this happens by itself.</p>
       <div class="knoppen links">
         <button type="button" data-action="backup">Save backup</button>
         <button type="button" data-action="herstel">Restore backup</button>
       </div>
     </details>
+  </form>
+</dialog>
+
+<!-- Account -->
+<dialog id="dlgAccount" aria-labelledby="titelAccount">
+  <form id="frmAccount" novalidate>
+    <h2 id="titelAccount">Account</h2>
+    <div id="accountUit">
+      <fieldset class="keuze">
+        <legend class="sr">What do you want to do?</legend>
+        <label><input type="radio" name="soort" value="in"><span>Log in</span></label>
+        <label><input type="radio" name="soort" value="nieuw"><span>Create account</span></label>
+      </fieldset>
+      <p class="uitleg" id="accountUitleg"></p>
+      <label>Email<input name="email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false"></label>
+      <label>Password<input name="wachtwoord" type="password" autocomplete="current-password" minlength="6"></label>
+      <p><button type="button" class="tekstknop" id="vergeten" data-action="vergeten">Forgot password?</button></p>
+    </div>
+    <div id="accountIn" hidden>
+      <p>Logged in as <b id="accountEmail"></b></p>
+      <p class="uitleg" data-sync></p>
+      <div class="knoppen links">
+        <button type="button" data-action="sync-nu">Sync now</button>
+        <button type="button" data-action="uitloggen">Log out</button>
+      </div>
+      <p class="uitleg">Log in with the same email and password on your other devices to see the same budget.</p>
+    </div>
+    <p class="fout" role="alert"></p>
+    <div class="knoppen">
+      <button type="button" data-action="sluit">Close</button>
+      <button class="hoofd" id="accountHoofd">Log in</button>
+    </div>
   </form>
 </dialog>
 
@@ -141,5 +174,6 @@
 
 <script src="herkenning.js"></script>
 <script src="app.js"></script>
+<script src="sync.js"></script>
 </body>
 </html>
