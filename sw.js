@@ -1,5 +1,5 @@
 /* Zorgt dat de app ook zonder internet opent en screenshots via "Delen" kan ontvangen. */
-const APP = 'app-v2', LEZER = 'lezer-v1';
+const APP = 'app-v3', LEZER = 'lezer-v1';
 const BESTANDEN = ['./', 'index.html', 'style.css', 'app.js', 'herkenning.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 
 self.addEventListener('install', e => {
