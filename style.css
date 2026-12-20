@@ -220,3 +220,10 @@ input:not([type=radio], [type=checkbox]), select {
 .raster { display: grid; gap: 14px; }
 .kolom { display: grid; gap: 14px; align-content: start; min-width: 0; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Account */
+.accountrij { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--lijn); border-radius: var(--rond); }
+.accountrij .uitleg { margin: 0; flex: 1 1 180px; }
+.tekstknop { background: none; border: 0; padding: 6px 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; min-height: 44px; }
+.uitnodiging { margin-top: 16px; }
+.uitnodiging h2 { margin-top: 0; }
