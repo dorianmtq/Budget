@@ -395,6 +395,7 @@ function openInst() {
   f.elements.budget.value = invoer(budgetVoor(maand));
   $('#budgetLabel').textContent = 'Budget per month, from ' + datumTekst(maand + '-01', { month: 'long', year: 'numeric' });
   $('#nieuweCat').value = '';
+  $('#thema').value = document.documentElement.dataset.thema || '';
   fout(f, '');
   tekenDelen();
   $('#dlgInst').showModal();
@@ -666,7 +667,18 @@ document.addEventListener('click', e => {
   if (b?.dataset.page) { if (b.dataset.page === 'uitgaven') filter = ''; return naar(b.dataset.page); }
   if (b) return acties[b.dataset.action](b);
 });
+/* Thema geldt per toestel, dus apart van de gegevens en niet in de back-up. */
+function zetThema(t) {
+  const h = document.documentElement;
+  if (t) h.dataset.thema = t; else delete h.dataset.thema;
+  try { t ? localStorage.setItem('mijn-budget-thema', t) : localStorage.removeItem('mijn-budget-thema'); } catch { /* geen opslag: geldt tot je de app sluit */ }
+  /* Balk bovenaan op de gsm: vaste kleur bij een gekozen thema, anders terug naar licht/donker van het toestel. */
+  const vlak = getComputedStyle(h).getPropertyValue('--vlak').trim();
+  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.dataset.std ??= m.content; m.content = t ? vlak : m.dataset.std; });
+}
+zetThema(document.documentElement.dataset.thema || '');
 document.addEventListener('change', e => {
+  if (e.target.id === 'thema') zetThema(e.target.value);
   if (e.target.id === 'filter') { filter = e.target.value; teken(); }
   if (e.target.matches('[data-persoon]')) {
     const i = e.target.parentElement.querySelector('[data-persoon-naam]');
