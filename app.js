@@ -264,7 +264,42 @@ function tekenPersoon() {
     ${schuldLijst(data.schulden.filter(s => s.persoon === persoon), `<div class="leeg"><h2>No open debts</h2><p>Add one with the button below.</p></div>`, true)}` + actieBalk('nieuwe-schuld', 'Debt');
 }
 
-function naar(p) { pagina = p; persoon = null; history.replaceState(null, '', '#' + p); teken(); scrollTo(0, 0); }
+/* ---------- Animaties ---------- */
+const rustig = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/* Wisselt van scherm met een korte overgang. richting: 'vooruit', 'terug' of niets (vervagen). */
+function glad(doe, richting = '') {
+  const klaar = () => {
+    doe();
+    const m = $('#main');
+    m.classList.remove('nieuw'); void m.offsetWidth; m.classList.add('nieuw');
+    clearTimeout(glad.t); glad.t = setTimeout(() => m.classList.remove('nieuw'), 900);
+  };
+  if (!document.startViewTransition || rustig() || document.hidden) return klaar();
+  document.documentElement.dataset.richting = richting;
+  document.startViewTransition(klaar).finished.finally(() => delete document.documentElement.dataset.richting);
+}
+/* Vensters schuiven weg in plaats van in één keer te verdwijnen. */
+{
+  const sluit = HTMLDialogElement.prototype.close, toon = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.close = function (v) {
+    if (!this.open || rustig() || this.classList.contains('dicht')) return sluit.call(this, v);
+    const id = this.sluitId = (this.sluitId || 0) + 1;
+    this.classList.add('dicht');
+    const af = () => { if (this.sluitId !== id) return; this.sluitId++; this.classList.remove('dicht'); if (this.open) sluit.call(this, v); };
+    this.addEventListener('animationend', e => e.target === this && af(), { once: true });
+    setTimeout(af, 260);
+  };
+  HTMLDialogElement.prototype.showModal = function () {
+    if (this.classList.contains('dicht')) { this.sluitId++; this.classList.remove('dicht'); sluit.call(this); }
+    return toon.call(this);
+  };
+}
+
+function naar(p) {
+  const volgorde = ['overzicht', 'uitgaven', 'schulden'], van = volgorde.indexOf(pagina), na = volgorde.indexOf(p);
+  if (p === pagina && !persoon) return teken();
+  glad(() => { pagina = p; persoon = null; history.replaceState(null, '', '#' + p); teken(); scrollTo(0, 0); }, na > van ? 'vooruit' : na < van ? 'terug' : '');
+}
 
 /* ---------- Vensters ---------- */
 let bezigId = null;
@@ -610,9 +645,9 @@ $('#backupBestand').onchange = async e => {
 
 /* ---------- Klikken ---------- */
 const acties = {
-  maand: b => { const d = alsDatum(maand + '-01'); d.setMonth(d.getMonth() + Number(b.dataset.stap)); maand = iso(d).slice(0, 7); teken(); },
+  maand: b => glad(() => { const d = alsDatum(maand + '-01'); d.setMonth(d.getMonth() + Number(b.dataset.stap)); maand = iso(d).slice(0, 7); teken(); }, b.dataset.stap > 0 ? 'vooruit' : 'terug'),
   filter: b => { filter = b.dataset.cat; naar('uitgaven'); },
-  kant: b => { kant = b.dataset.kant; teken(); },
+  kant: b => glad(() => { kant = b.dataset.kant; teken(); }),
   'naar-schuld': b => { kant = b.dataset.kant; naar('schulden'); },
   instellingen: openInst,
   scan: () => $('#bestand').click(),
@@ -622,8 +657,8 @@ const acties = {
   'open-schuld': b => openSchuld(data.schulden.find(s => s.id === b.dataset.id)),
   'nieuwe-persoon': () => openPersoon(),
   'open-persoon': () => openPersoon(data.mensen.find(p => p.id === persoon)),
-  persoon: b => { persoon = b.dataset.id; teken(); scrollTo(0, 0); },
-  'persoon-dicht': () => { persoon = null; teken(); },
+  persoon: b => glad(() => { persoon = b.dataset.id; teken(); scrollTo(0, 0); }, 'vooruit'),
+  'persoon-dicht': () => glad(() => { persoon = null; teken(); }, 'terug'),
   'alles-klaar': () => metTerug(`Everything with ${naamVan(persoon)} is settled.`, () => data.schulden.forEach(s => { if (s.persoon === persoon) s.klaar = true; })),
   vink: b => {
     const s = data.schulden.find(x => x.id === b.dataset.id);
@@ -670,6 +705,8 @@ addEventListener('storage', e => { if (e.key === SLEUTEL) { data = laad(); teken
 
 /* ---------- Start ---------- */
 teken();
+$('#main').classList.add('nieuw');
+glad.t = setTimeout(() => $('#main').classList.remove('nieuw'), 900);
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(console.error);
 
