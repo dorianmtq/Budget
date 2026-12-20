@@ -395,7 +395,6 @@ function openInst() {
   f.elements.budget.value = invoer(budgetVoor(maand));
   $('#budgetLabel').textContent = 'Budget per month, from ' + datumTekst(maand + '-01', { month: 'long', year: 'numeric' });
   $('#nieuweCat').value = '';
-  $('#thema').value = document.documentElement.dataset.thema || '';
   fout(f, '');
   tekenDelen();
   $('#dlgInst').showModal();
@@ -629,6 +628,7 @@ const acties = {
   kant: b => { kant = b.dataset.kant; teken(); },
   'naar-schuld': b => { kant = b.dataset.kant; naar('schulden'); },
   instellingen: openInst,
+  'app-instellingen': () => { $('#thema').value = document.documentElement.dataset.thema || ''; $('#dlgApp').showModal(); },
   scan: () => $('#bestand').click(),
   'nieuwe-uitgave': () => openUitgave(null, filter === '_in' && pagina === 'uitgaven'),
   'open-uitgave': b => { const u = data.uitgaven.find(x => x.id === b.dataset.id); openUitgave(u || data.inkomsten.find(x => x.id === b.dataset.id), !u); },
