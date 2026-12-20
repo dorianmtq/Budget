@@ -1,6 +1,6 @@
 /* Zorgt dat de app ook zonder internet opent en screenshots via "Delen" kan ontvangen. */
-const APP = 'app-v5', LEZER = 'lezer-v1';
-const BESTANDEN = ['./', 'index.html', 'style.css', 'app.js', 'herkenning.js', 'sync.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
+const APP = 'app-v2', LEZER = 'lezer-v1';
+const BESTANDEN = ['./', 'index.html', 'style.css', 'app.js', 'herkenning.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(APP).then(c => c.addAll(BESTANDEN)).then(() => self.skipWaiting()));
@@ -20,7 +20,8 @@ async function ontvang(request) {
 async function eerstNet(request) {
   const c = await caches.open(APP);
   try {
-    const r = await fetch(request);
+    /* no-cache: GitHub Pages laat browsers 10 minuten een oude versie bewaren, zo komt een update meteen binnen. */
+    const r = await fetch(request.url, { cache: 'no-cache' });
     if (r.ok) c.put(request, r.clone());
     return r;
   } catch (err) {
