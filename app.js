@@ -195,7 +195,12 @@ function tekenOverzicht() {
     <button data-action="filter" data-cat=""><span class="zacht">Income − spending</span><b class="${inkomen < totaal ? 'rood' : ''}">${geld(inkomen - totaal)}</b></button>
     <button data-action="naar-schuld" data-kant="geven"><span class="zacht">I owe</span><b>${geld(openSom('geven'))}</b></button>
     <button data-action="naar-schuld" data-kant="krijgen"><span class="zacht">Owed to me</span><b>${geld(openSom('krijgen'))}</b></button></div>`;
-  return maandKop() + `<div class="raster"><div class="kolom">${held}${tegels}</div><div class="kolom">${verdeling}</div></div>` + actieBalk('nieuwe-uitgave', 'Add');
+  /* Gegevens staan enkel op dit toestel: herinner na 30 dagen aan een back-up. */
+  const vorige = laatsteBackup(), heeftData = data.uitgaven.length + data.inkomsten.length + data.schulden.length > 0;
+  const herinner = heeftData && (!vorige || Date.now() - alsDatum(vorige) > 30 * 864e5) ? `<section class="kaart"><h2>Time for a backup</h2>
+    <p class="zacht">${vorige ? `Your last backup was on ${datumTekst(vorige, { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'You have no backup yet.'} Your data is only on this device.</p>
+    <p style="margin-top:12px"><button class="knop" data-action="backup">Save backup</button></p></section>` : '';
+  return maandKop() + `<div class="raster"><div class="kolom">${held}${tegels}${herinner}</div><div class="kolom">${verdeling}</div></div>` + actieBalk('nieuwe-uitgave', 'Add');
 }
 
 function tekenTransacties() {
@@ -264,42 +269,7 @@ function tekenPersoon() {
     ${schuldLijst(data.schulden.filter(s => s.persoon === persoon), `<div class="leeg"><h2>No open debts</h2><p>Add one with the button below.</p></div>`, true)}` + actieBalk('nieuwe-schuld', 'Debt');
 }
 
-/* ---------- Animaties ---------- */
-const rustig = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-/* Wisselt van scherm met een korte overgang. richting: 'vooruit', 'terug' of niets (vervagen). */
-function glad(doe, richting = '') {
-  const klaar = () => {
-    doe();
-    const m = $('#main');
-    m.classList.remove('nieuw'); void m.offsetWidth; m.classList.add('nieuw');
-    clearTimeout(glad.t); glad.t = setTimeout(() => m.classList.remove('nieuw'), 900);
-  };
-  if (!document.startViewTransition || rustig() || document.hidden) return klaar();
-  document.documentElement.dataset.richting = richting;
-  document.startViewTransition(klaar).finished.finally(() => delete document.documentElement.dataset.richting);
-}
-/* Vensters schuiven weg in plaats van in één keer te verdwijnen. */
-{
-  const sluit = HTMLDialogElement.prototype.close, toon = HTMLDialogElement.prototype.showModal;
-  HTMLDialogElement.prototype.close = function (v) {
-    if (!this.open || rustig() || this.classList.contains('dicht')) return sluit.call(this, v);
-    const id = this.sluitId = (this.sluitId || 0) + 1;
-    this.classList.add('dicht');
-    const af = () => { if (this.sluitId !== id) return; this.sluitId++; this.classList.remove('dicht'); if (this.open) sluit.call(this, v); };
-    this.addEventListener('animationend', e => e.target === this && af(), { once: true });
-    setTimeout(af, 260);
-  };
-  HTMLDialogElement.prototype.showModal = function () {
-    if (this.classList.contains('dicht')) { this.sluitId++; this.classList.remove('dicht'); sluit.call(this); }
-    return toon.call(this);
-  };
-}
-
-function naar(p) {
-  const volgorde = ['overzicht', 'uitgaven', 'schulden'], van = volgorde.indexOf(pagina), na = volgorde.indexOf(p);
-  if (p === pagina && !persoon) return teken();
-  glad(() => { pagina = p; persoon = null; history.replaceState(null, '', '#' + p); teken(); scrollTo(0, 0); }, na > van ? 'vooruit' : na < van ? 'terug' : '');
-}
+function naar(p) { pagina = p; persoon = null; history.replaceState(null, '', '#' + p); teken(); scrollTo(0, 0); }
 
 /* ---------- Vensters ---------- */
 let bezigId = null;
@@ -489,14 +459,16 @@ $('#frmInst').onsubmit = e => {
       if (p) delen[c.id] = p;
     }
   }
-  if (b !== budgetVoor(maand)) data.budgets[maand] = b;
-  data.delen = delen;
-  data.vast = vast;
-  data.cats = conceptCats.map(({ id, naam, kleur }) => ({ id, naam, kleur }));
-  data.uitgaven.forEach(u => { if (!data.cats.some(c => c.id === u.cat)) u.cat = 'overig'; });
-  if (filter && !filter.startsWith('_') && !data.cats.some(c => c.id === filter)) filter = '';
   $('#dlgInst').close();
-  bewaar();
+  /* Met Undo: een verwijderde soort zet zijn uitgaven op "Other". */
+  metTerug('Budget saved.', () => {
+    if (b !== budgetVoor(maand)) data.budgets[maand] = b;
+    data.delen = delen;
+    data.vast = vast;
+    data.cats = conceptCats.map(({ id, naam, kleur }) => ({ id, naam, kleur }));
+    data.uitgaven.forEach(u => { if (!data.cats.some(c => c.id === u.cat)) u.cat = 'overig'; });
+    if (filter && !filter.startsWith('_') && !data.cats.some(c => c.id === filter)) filter = '';
+  });
 };
 
 /* ---------- Screenshot ---------- */
@@ -625,12 +597,17 @@ addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) startScan(e.dataTransfer.files); });
 
 /* ---------- Back-up ---------- */
+const BACKUP_SLEUTEL = 'mijn-budget-backup';
+function laatsteBackup() { try { return localStorage.getItem(BACKUP_SLEUTEL) || ''; } catch { return ''; } }
 function backup() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
   a.download = `budget-backup-${vandaag()}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  /* shortcut: telt als back-up ook als je het downloaden annuleert, de browser meldt dat niet */
+  try { localStorage.setItem(BACKUP_SLEUTEL, vandaag()); } catch { /* geen opslag: herinnering blijft staan */ }
+  teken();
 }
 $('#backupBestand').onchange = async e => {
   const b = e.target.files[0]; e.target.value = '';
@@ -640,14 +617,15 @@ $('#backupBestand').onchange = async e => {
   if (!d) return fout($('#frmInst'), 'This file is not a backup from this app.');
   filter = '';
   $('#dlgInst').close();
+  try { localStorage.setItem(BACKUP_SLEUTEL, vandaag()); } catch { /* geen opslag */ }
   metTerug('Backup restored.', () => { data = d; });
 };
 
 /* ---------- Klikken ---------- */
 const acties = {
-  maand: b => glad(() => { const d = alsDatum(maand + '-01'); d.setMonth(d.getMonth() + Number(b.dataset.stap)); maand = iso(d).slice(0, 7); teken(); }, b.dataset.stap > 0 ? 'vooruit' : 'terug'),
+  maand: b => { const d = alsDatum(maand + '-01'); d.setMonth(d.getMonth() + Number(b.dataset.stap)); maand = iso(d).slice(0, 7); teken(); },
   filter: b => { filter = b.dataset.cat; naar('uitgaven'); },
-  kant: b => glad(() => { kant = b.dataset.kant; teken(); }),
+  kant: b => { kant = b.dataset.kant; teken(); },
   'naar-schuld': b => { kant = b.dataset.kant; naar('schulden'); },
   instellingen: openInst,
   scan: () => $('#bestand').click(),
@@ -657,8 +635,8 @@ const acties = {
   'open-schuld': b => openSchuld(data.schulden.find(s => s.id === b.dataset.id)),
   'nieuwe-persoon': () => openPersoon(),
   'open-persoon': () => openPersoon(data.mensen.find(p => p.id === persoon)),
-  persoon: b => glad(() => { persoon = b.dataset.id; teken(); scrollTo(0, 0); }, 'vooruit'),
-  'persoon-dicht': () => glad(() => { persoon = null; teken(); }, 'terug'),
+  persoon: b => { persoon = b.dataset.id; teken(); scrollTo(0, 0); },
+  'persoon-dicht': () => { persoon = null; teken(); },
   'alles-klaar': () => metTerug(`Everything with ${naamVan(persoon)} is settled.`, () => data.schulden.forEach(s => { if (s.persoon === persoon) s.klaar = true; })),
   vink: b => {
     const s = data.schulden.find(x => x.id === b.dataset.id);
@@ -705,8 +683,6 @@ addEventListener('storage', e => { if (e.key === SLEUTEL) { data = laad(); teken
 
 /* ---------- Start ---------- */
 teken();
-$('#main').classList.add('nieuw');
-glad.t = setTimeout(() => $('#main').classList.remove('nieuw'), 900);
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(console.error);
 
