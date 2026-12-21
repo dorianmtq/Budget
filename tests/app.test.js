@@ -1,0 +1,274 @@
+'use strict';
+/* Draait de echte app in Chromium, met een nagebootste Firebase. Starten: node --test */
+const { test, before, after, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), http = require('node:http'), path = require('node:path');
+const { chromium } = require('playwright');
+
+const MAP = path.join(__dirname, '..');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const lees = f => fs.readFileSync(path.join(MAP, f), 'utf8');
+
+let browser, server, url, contexten, cloud;
+
+before(async () => {
+  server = http.createServer((q, r) => {
+    const f = path.join(MAP, new URL(q.url, 'http://x').pathname.replace(/\/$/, '/index.html'));
+    if (!f.startsWith(MAP) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
+    r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'text/plain' });
+    r.end(fs.readFileSync(f));
+  });
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  url = `http://127.0.0.1:${server.address().port}/`;
+  browser = await chromium.launch();
+});
+after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+beforeEach(() => { contexten = []; cloud = { doc: null, versie: 0, kapot: false }; });
+afterEach(() => Promise.all(contexten.map(c => c.close())));
+
+/* Firebase met één account en één document, met dezelfde voorwaarden als Firestore. */
+async function firebase(route) {
+  const q = route.request(), u = new URL(q.url());
+  const geef = (status, j) => route.fulfill({ status, json: j, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+  if (cloud.kapot) return route.abort('internetdisconnected');
+  if (q.method() === 'OPTIONS') return geef(200, {});
+  if (u.hostname.startsWith('identitytoolkit')) return geef(200, { idToken: 'id', refreshToken: 'ververs', localId: 'ik', email: 'a@b.be', expiresIn: '3600' });
+  if (q.method() === 'GET') return cloud.doc ? geef(200, { fields: { data: { stringValue: cloud.doc } }, updateTime: String(cloud.versie) }) : geef(404, { error: { status: 'NOT_FOUND', message: 'x' } });
+  await cloud.wacht;
+  const verwacht = u.searchParams.get('currentDocument.updateTime');
+  if (cloud.doc ? verwacht !== String(cloud.versie) : verwacht) return geef(400, { error: { status: 'FAILED_PRECONDITION', message: 'x' } });
+  cloud.doc = q.postDataJSON().fields.data.stringValue; cloud.versie++;
+  return geef(200, { updateTime: String(cloud.versie) });
+}
+/* Een nieuw toestel met lege opslag. */
+async function toestel({ data, opties = {}, voor } = {}) {
+  const c = await browser.newContext({ serviceWorkers: 'block', reducedMotion: 'reduce', viewport: { width: 390, height: 800 }, ...opties });
+  contexten.push(c);
+  await c.route(/googleapis\.com/, firebase);
+  const p = await c.newPage();
+  p.setDefaultTimeout(5000);
+  p.fouten = [];
+  p.on('pageerror', e => p.fouten.push(e.message));
+  if (voor) await voor(p);
+  if (data) { await p.goto(url + 'manifest.webmanifest'); await p.evaluate(d => localStorage.setItem('mijn-budget-v1', JSON.stringify(d)), data); }
+  await p.goto(url);
+  return p;
+}
+const uitgave = (id, naam, bedrag = 1000, datum = '2026-12-05') => ({ id, naam, bedrag, datum, cat: 'eten' });
+const gegevens = (...uitgaven) => ({ versie: 2, uitgaven, inkomsten: [], mensen: [], schulden: [] });
+const namen = p => p.evaluate(() => data.uitgaven.map(u => u.naam).sort());
+const online = () => JSON.parse(cloud.doc).uitgaven.map(u => u.naam).sort();
+async function login(p, soort = 'Log in') {
+  await p.click('.nav >> text=Settings');
+  await p.click('#accountKnop');
+  await p.click(`#frmAccount .keuze >> text=${soort}`);
+  await p.fill('[name=email]', 'a@b.be');
+  await p.fill('[name=wachtwoord]', 'geheim123');
+  await p.click('#accountHoofd');
+  await p.waitForFunction(() => !document.querySelector('dialog[open]'));
+}
+async function logUit(p) {
+  await p.click('.nav >> text=Settings');
+  await p.click('#accountKnop');
+  await p.click('text=Log out');
+}
+const nuSync = p => p.evaluate(() => sync());
+
+/* ---------- Alles hangt aan elkaar ---------- */
+test('elk script wordt geladen en offline bewaard', () => {
+  const html = lees('index.html'), sw = lees('sw.js');
+  for (const f of fs.readdirSync(MAP).filter(f => f.endsWith('.js') && f !== 'sw.js')) {
+    assert.ok(html.includes(`<script src="${f}">`), `${f} ontbreekt in index.html`);
+    assert.ok(sw.includes(`'${f}'`), `${f} ontbreekt in sw.js`);
+  }
+});
+test('elke knop in de vensters heeft een actie, en elk scherm opent zonder fouten', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-action]')].map(b => b.dataset.action).filter(a => !acties[a])), []);
+  for (const t of ['Transactions', 'Debts', 'Overview']) { await p.click(`.nav >> text=${t}`); assert.ok((await p.textContent('#main')).length > 50); }
+  assert.deepEqual(p.fouten, []);
+});
+test('de app opent zonder internet', async () => {
+  const p = await toestel({ opties: { serviceWorkers: 'allow' } });
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  await p.reload();
+  await p.context().setOffline(true);
+  await p.reload();
+  await p.click('.nav >> text=Settings');
+  assert.match(await p.textContent('#dlgApp'), /Not logged in/);
+});
+
+/* ---------- Account en sync ---------- */
+test('een account maken en op een tweede toestel inloggen geeft dezelfde gegevens', async () => {
+  const gsm = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
+  await login(gsm, 'Create account');
+  const pc = await toestel({ data: gegevens(uitgave('b', 'Trein')) });
+  await login(pc);
+  assert.deepEqual(await namen(pc), ['Pizza', 'Trein']);
+  await nuSync(gsm);
+  assert.deepEqual(await namen(gsm), ['Pizza', 'Trein']);
+});
+test('uitloggen zonder internet gooit niets weg dat nog niet online staat', async () => {
+  const p = await toestel();
+  await login(p);
+  cloud.kapot = true;
+  await p.evaluate(u => { data.uitgaven.push(u); bewaar(); }, uitgave('a', 'Pizza'));
+  await logUit(p);
+  await p.waitForFunction(() => !sessie);
+  assert.deepEqual(await namen(p), ['Pizza']);
+  assert.match(await p.textContent('#toast'), /stays on this device/);
+});
+test('uitloggen met internet maakt het toestel leeg en bewaart alles online', async () => {
+  const p = await toestel();
+  await login(p);
+  await p.evaluate(u => { data.uitgaven.push(u); bewaar(); }, uitgave('a', 'Pizza'));
+  await logUit(p);
+  await p.waitForFunction(() => !sessie);
+  assert.deepEqual(await namen(p), []);
+  assert.deepEqual(online(), ['Pizza']);
+});
+test('uitloggen tijdens een lopende sync neemt de laatste wijziging nog mee', async () => {
+  const p = await toestel();
+  await login(p);
+  let ga;
+  cloud.wacht = new Promise(ok => { ga = ok; });
+  const onderweg = p.waitForRequest(q => q.method() === 'PATCH');
+  await p.evaluate(u => { data.uitgaven.push(u); bewaar(); }, uitgave('a', 'Pizza'));
+  await onderweg;
+  const uit = p.evaluate(u => { data.uitgaven.push(u); bewaar(); return logUit(); }, uitgave('b', 'Trein'));
+  ga();
+  await uit;
+  assert.deepEqual(online(), ['Pizza', 'Trein']);
+});
+test('Undo laat staan wat intussen van een ander toestel kwam', async () => {
+  const pc = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
+  await login(pc);
+  const gsm = await toestel();
+  await login(gsm);
+  await pc.evaluate(() => metTerug('weg', () => { data.uitgaven = []; }));
+  await gsm.evaluate(u => { data.uitgaven.push(u); bewaar(); }, uitgave('b', 'Trein'));
+  await nuSync(gsm); await nuSync(pc);
+  await pc.click('#toast button');
+  assert.deepEqual(await namen(pc), ['Pizza', 'Trein']);
+});
+test('een schuld blijft bestaan als de persoon op een ander toestel verwijderd werd', async () => {
+  const p = await toestel();
+  const r = await p.evaluate(() => {
+    const jan = { id: 'jan', naam: 'Jan' }, basis = { ...leegData(), mensen: [jan] };
+    const schuld = { id: 's', kant: 'geven', persoon: 'jan', bedrag: 500, betaald: 0, nota: '', tegen: '', klaar: false };
+    return samenvoegen(basis, { ...basis, schulden: [schuld] }, leegData());
+  });
+  assert.equal(r.schulden.length, 1);
+  assert.equal(r.mensen[0].naam, 'Jan');
+});
+test('verloren opslag op dit toestel wist de gegevens online niet', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
+  await login(p);
+  await p.evaluate(() => localStorage.removeItem('mijn-budget-v1'));
+  await p.reload();
+  await nuSync(p);
+  assert.deepEqual(online(), ['Pizza']);
+  assert.deepEqual(await namen(p), ['Pizza']);
+});
+test('uitloggen geldt ook voor andere open tabbladen', async () => {
+  const een = await toestel();
+  await login(een);
+  const twee = await een.context().newPage();
+  await twee.goto(url);
+  await logUit(een);
+  await twee.waitForFunction(() => !sessie, null, { timeout: 3000 });
+});
+test('een geblokkeerde sync is zichtbaar in het menu', async () => {
+  const p = await toestel();
+  await login(p);
+  await p.evaluate(() => { syncStatus = 'opnieuw'; toonSync(); });
+  assert.equal(await p.locator('.nav .let-op').count(), 1);
+});
+test('wachtwoord vergeten toont het antwoord in het venster zelf', async () => {
+  const p = await toestel();
+  await p.click('.nav >> text=Settings');
+  await p.click('#accountKnop');
+  await p.fill('[name=email]', 'a@b.be');
+  await p.click('text=Forgot password?');
+  await p.locator('#dlgAccount >> text=you will get an email').waitFor({ timeout: 3000 });
+});
+
+/* ---------- Gewone bediening ---------- */
+test('dubbel op Save tikken voegt maar één uitgave toe', async () => {
+  const p = await toestel({ opties: { reducedMotion: 'no-preference' } });
+  await p.click('[data-action=nieuwe-uitgave]');
+  await p.fill('#frmUitgave [name=bedrag]', '12,50');
+  await p.locator('#frmUitgave .hoofd').dblclick();
+  assert.equal(await p.evaluate(() => data.uitgaven.length), 1);
+  await p.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await p.click('[data-action=nieuwe-uitgave]');
+  await p.fill('#frmUitgave [name=bedrag]', '3');
+  await p.click('#frmUitgave .hoofd');
+  assert.equal(await p.evaluate(() => data.uitgaven.length), 2);
+});
+test('na middernacht springt de app mee naar de nieuwe maand', async () => {
+  const p = await toestel({ voor: p => p.clock.install({ time: new Date('2026-12-31T23:50:00') }) });
+  assert.equal(await p.textContent('h1'), 'December 2026');
+  await p.clock.setFixedTime(new Date('2027-01-01T08:00:00'));
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(await p.textContent('h1'), 'January 2027');
+});
+test('een maand die je zelf koos blijft staan na middernacht', async () => {
+  const p = await toestel({ voor: p => p.clock.install({ time: new Date('2026-12-31T23:50:00') }) });
+  await p.click('[aria-label="Previous month"]');
+  await p.clock.setFixedTime(new Date('2027-01-01T08:00:00'));
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(await p.textContent('h1'), 'November 2026');
+});
+test('de herinnering aan een back-up verdwijnt met een account', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
+  assert.match(await p.textContent('#main'), /Time for a backup/);
+  await login(p);
+  assert.doesNotMatch(await p.textContent('#main'), /Time for a backup/);
+});
+test('een back-up terugzetten kan vanuit de instellingen', async () => {
+  const p = await toestel();
+  await p.click('.nav >> text=Settings');
+  await p.setInputFiles('#backupBestand', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"nee":1}') });
+  await p.locator('#dlgApp >> text=not a backup').waitFor({ timeout: 3000 });
+  await p.setInputFiles('#backupBestand', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(gegevens(uitgave('a', 'Pizza')))) });
+  await p.waitForFunction(() => data.uitgaven.length === 1);
+  assert.equal(await p.locator('dialog[open]').count(), 0);
+});
+test('een mislukte opslag wordt gemeld, ook bij een wijziging met Undo', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
+  await p.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('vol'); }; metTerug('Transaction deleted.', () => { data.uitgaven = []; }); });
+  assert.match(await p.textContent('#toast'), /Could not save/);
+});
+test('de keuzelijst met soorten houdt de focus', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
+  await p.click('.nav >> text=Transactions');
+  await p.focus('#filter');
+  await p.selectOption('#filter', '_uit');
+  assert.equal(await p.evaluate(() => document.activeElement.id), 'filter');
+});
+
+/* ---------- Screenshots en bedragen ---------- */
+test('overlappende screenshots geven geen dubbele uitgaven', async () => {
+  const p = await toestel();
+  await p.evaluate(() => {
+    const paginas = [['5 december', 'Colruyt -20,00', 'Bus -2,50', 'Bus -2,50'], ['5 december', 'Bus -2,50', 'Bus -2,50', 'Zara -30,00']];
+    leesAfbeelding = async () => paginas.shift();
+    return startScan([1, 2].map(n => new File(['x'], n + '.png', { type: 'image/png' })));
+  });
+  assert.deepEqual(await p.$$eval('.vondst', l => l.map(v => v.querySelector('[data-v=naam]').value + ' ' + v.querySelector('[data-v=aan]').checked)),
+    ['Colruyt true', 'Bus true', 'Bus true', 'Bus false', 'Bus false', 'Zara true']);
+});
+test('bedragen lezen', async () => {
+  const p = await toestel();
+  const vb = { '12,50': 1250, '12.5': 1250, '€ 12': 1200, '1.234,50': 123450, '1,234.50': 123450, '1.234': 123400, '': 0, 'abc': null, '-5': null, '1.234.567,89': 123456789 };
+  assert.deepEqual(await p.evaluate(k => k.map(leesBedrag), Object.keys(vb)), Object.values(vb));
+});
+test('regels van een bank-app en een kasticket', async () => {
+  const p = await toestel();
+  const lees = regels => p.evaluate(r => vindUitgaven(r, '2027-01-02').map(({ naam, bedrag, datum, inkomst }) => [naam, bedrag, datum, !!inkomst]), regels);
+  assert.deepEqual(await lees(['Saldo € 500,00', '31 december', 'Colruyt -1.020,00', 'Salaris +1.800,00']),
+    [['Colruyt', 102000, '2026-12-31', false], ['Salaris', 180000, '2026-12-31', true]]);
+  assert.deepEqual(await lees(['Delhaize Gent', 'Melk 1,20', 'Brood 2,30', 'Subtotaal 3,50', 'Totaal 3,50', '01/01/2027']), [['Delhaize Gent', 350, '2027-01-01', false]]);
+  assert.deepEqual((await lees(['Bakker − 5 euro', 'Zara − 30 euro', 'Jan 20 euro'])).map(x => x[3]), [false, false, true]);
+});

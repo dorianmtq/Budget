@@ -244,4 +244,90 @@ input:not([type=radio], [type=checkbox]), select {
 }
 .raster { display: grid; gap: 14px; }
 .kolom { display: grid; gap: 14px; align-content: start; min-width: 0; }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+
+/* Account */
+.accountrij { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 12px 14px; border: 1px solid var(--lijn); border-radius: var(--rond); }
+.accountrij .uitleg { margin: 0; flex: 1 1 180px; }
+#accountUit, #accountIn { display: grid; gap: 14px; }
+.tekstknop { background: none; border: 0; padding: 6px 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; min-height: 44px; }
+.nav .let-op { color: var(--fout); }
+.let-op::after { content: "!"; position: absolute; margin: -26px 0 0 26px; font-weight: 800; }
+
+/* ---------- Animaties ---------- */
+:root { --zacht: cubic-bezier(.2, .8, .2, 1); }
+
+/* Knoppen geven mee als je erop drukt. */
+button, .knop { transition: transform .12s ease, background-color .15s, border-color .15s, color .15s, opacity .15s; }
+button:active:not(:disabled) { transform: scale(.97); }
+.stapel button:active, .nav button:active { transform: none; }
+.nav button svg { transition: transform .2s var(--zacht); }
+.nav button:active svg { transform: scale(.88); }
+
+/* Vensters schuiven van onder in (gsm) of zoomen zacht in (pc). */
+dialog[open] { animation: omhoog .3s var(--zacht); }
+dialog[open]::backdrop { animation: vervaag .25s ease; }
+dialog.dicht { animation: omlaag .2s ease-in forwards; }
+dialog.dicht::backdrop { animation: wegvaag .2s ease-in forwards; }
+@media (min-width: 760px) {
+  dialog[open] { animation-name: zoomin; animation-duration: .22s; }
+  dialog.dicht { animation-name: zoomuit; animation-duration: .16s; }
+}
+@keyframes omhoog { from { transform: translateY(100%); } }
+@keyframes omlaag { to { transform: translateY(100%); } }
+@keyframes zoomin { from { opacity: 0; transform: translateY(10px) scale(.97); } }
+@keyframes zoomuit { to { opacity: 0; transform: translateY(6px) scale(.97); } }
+@keyframes vervaag { from { opacity: 0; } }
+@keyframes wegvaag { to { opacity: 0; } }
+
+/* Wisselen van scherm of maand: alleen de inhoud schuift, de menubalk blijft staan. */
+#main { view-transition-name: inhoud; }
+.nav { view-transition-name: menu; }
+::view-transition-group(menu) { z-index: 2; animation: none; }
+::view-transition-old(menu) { display: none; }
+::view-transition-new(menu) { animation: none; }
+::view-transition-old(inhoud) { animation: .16s ease-in both uitschuif; }
+::view-transition-new(inhoud) { animation: .26s var(--zacht) both inschuif; }
+[data-richting=terug]::view-transition-old(inhoud) { animation-name: uitschuifterug; }
+[data-richting=terug]::view-transition-new(inhoud) { animation-name: inschuifterug; }
+[data-richting=""]::view-transition-old(inhoud) { animation-name: wegvaag; }
+[data-richting=""]::view-transition-new(inhoud) { animation-name: vervaag; }
+@keyframes uitschuif { to { opacity: 0; transform: translateX(-24px); } }
+@keyframes inschuif { from { opacity: 0; transform: translateX(24px); } }
+@keyframes uitschuifterug { to { opacity: 0; transform: translateX(24px); } }
+@keyframes inschuifterug { from { opacity: 0; transform: translateX(-24px); } }
+
+/* Na een schermwissel: balken groeien en rijen komen één voor één binnen. */
+.nieuw .meter i { animation: groei .7s var(--zacht) backwards .1s; }
+.nieuw .stapel { animation: onthul .7s var(--zacht) backwards .1s; }
+@keyframes groei { from { width: 0; } }
+@keyframes onthul { from { clip-path: inset(0 100% 0 0 round 6px); } }
+.nieuw li, .nieuw .kaart, .nieuw .saldi > * { animation: binnen .35s var(--zacht) backwards; }
+@keyframes binnen { from { opacity: 0; transform: translateY(8px); } }
+.nieuw li:nth-child(2) { animation-delay: .03s; } .nieuw li:nth-child(3) { animation-delay: .06s; }
+.nieuw li:nth-child(4) { animation-delay: .09s; } .nieuw li:nth-child(5) { animation-delay: .12s; }
+.nieuw li:nth-child(6) { animation-delay: .15s; } .nieuw li:nth-child(n+7) { animation-delay: .18s; }
+.nieuw .saldi > :nth-child(2) { animation-delay: .04s; } .nieuw .saldi > :nth-child(3) { animation-delay: .08s; } .nieuw .saldi > :nth-child(4) { animation-delay: .12s; }
+
+/* Meldingen schuiven omhoog. */
+#toast:not(:empty) { animation: toast .28s var(--zacht); }
+@keyframes toast { from { opacity: 0; transform: translate(-50%, 14px); } }
+
+/* Afvinken van een schuld. */
+.vink span { transition: background-color .18s, border-color .18s, color .18s; }
+.vink[aria-pressed="true"] span { animation: pop .3s var(--zacht); }
+@keyframes pop { 40% { transform: scale(1.18); } }
+.schuld .midden { transition: opacity .2s; }
+
+/* Kleine dingen. */
+.meter i { transition: width .35s var(--zacht); }
+.stapel button { transition: opacity .2s, flex-grow .3s var(--zacht); }
+details > :not(summary) { animation: binnen .25s var(--zacht); }
+.vondst { animation: binnen .3s var(--zacht) backwards; }
+.vondst.uit { transition: opacity .2s; }
+input, select { transition: border-color .15s, box-shadow .15s; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

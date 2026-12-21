@@ -113,7 +113,7 @@ function vindDatum(t, nu) {
 const RE_BEDRAG = /([-+–—−]?)\s*(?:€|EUR)?\s*([-+–—−]?)\s*(?<![\d.,:])(\d{1,3}(?:[.,]\d{3})+|\d{1,6})\s?[.,]\s?(\d{2})(?![\d:%]|[.,]\d)\s*(?:€|EUR)?/gi;
 const RE_ROND = /([-+–—−]?)\s*(?:€|EUR)\s*([-+–—−]?)\s*(\d{1,6})(?![\d.,:%])()/gi;
 
-const RE_ROND_NA = /([-+]?)()\s*(?<![\d.,:])(\d{1,6})()\s*(?:\u20ac|euro?\b)/gi;
+const RE_ROND_NA = /([-+–—−]?)()\s*(?<![\d.,:])(\d{1,6})()\s*(?:\u20ac|euro?\b)/gi;
 
 function vindBedragen(t) {
   let l = [...t.matchAll(RE_BEDRAG)];
