@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "My Budget",
-  "short_name": "Budget",
+  "name": "Dodo Budget",
+  "short_name": "Dodo Budget",
   "lang": "en",
   "start_url": "./",
   "scope": "./",
