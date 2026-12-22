@@ -261,7 +261,7 @@ test('overlappende screenshots geven geen dubbele uitgaven', async () => {
 });
 test('bedragen lezen', async () => {
   const p = await toestel();
-  const vb = { '12,50': 1250, '12.5': 1250, '€ 12': 1200, '1.234,50': 123450, '1,234.50': 123450, '1.234': 123400, '': 0, 'abc': null, '-5': null, '1.234.567,89': 123456789 };
+  const vb = { '12,50': 1250, '12.5': 1250, '€ 12': 1200, '$12.50': 1250, '£ 3': 300, 'CHF 40': 4000, '1.234,50': 123450, '1,234.50': 123450, '1.234': 123400, '': 0, 'abc': null, '-5': null, '1.234.567,89': 123456789 };
   assert.deepEqual(await p.evaluate(k => k.map(leesBedrag), Object.keys(vb)), Object.values(vb));
 });
 test('regels van een bank-app en een kasticket', async () => {
@@ -271,6 +271,112 @@ test('regels van een bank-app en een kasticket', async () => {
     [['Colruyt', 102000, '2026-12-31', false], ['Salaris', 180000, '2026-12-31', true]]);
   assert.deepEqual(await lees(['Delhaize Gent', 'Melk 1,20', 'Brood 2,30', 'Subtotaal 3,50', 'Totaal 3,50', '01/01/2027']), [['Delhaize Gent', 350, '2027-01-01', false]]);
   assert.deepEqual((await lees(['Bakker − 5 euro', 'Zara − 30 euro', 'Jan 20 euro'])).map(x => x[3]), [false, false, true]);
+});
+
+test('munt: bedragen in dollar, pond en frank op een screenshot', async () => {
+  const p = await toestel();
+  const lees = r => p.evaluate(r => vindUitgaven(r, '2027-01-02').map(({ naam, bedrag, inkomst }) => [naam, bedrag, !!inkomst]), r);
+  assert.deepEqual(await lees(['Target -$1,020.50', 'Tesco -£12.30', 'Migros -CHF 8.40', 'Uber - US$ 5.00', 'Salary +$1,800.00']),
+    [['Target', 102050, false], ['Tesco', 1230, false], ['Migros', 840, false], ['Uber', 500, false], ['Salary', 180000, true]]);
+  assert.deepEqual(await lees(['Target -$20', 'Tesco -£30']), [['Target', 2000, false], ['Tesco', 3000, false]]);
+});
+test('munt: kiezen verandert overal het teken, niet de bedragen, en blijft bewaard', async () => {
+  const p = await toestel({ voor: p => p.clock.install({ time: new Date('2026-12-21T12:00:00') }), data: { ...gegevens(uitgave('a', 'Pizza', 1250)), budgets: { '2026-12': 50000 }, vast: { eten: 10000 }, cash: 1000 } });
+  const veld = () => p.evaluate(() => getComputedStyle(document.querySelector('#frmInst .euro'), '::before').content);
+  assert.equal(await p.evaluate(() => data.munt), 'EUR');
+  for (const [m, t] of [['USD', '$'], ['GBP', '£'], ['CHF', 'CHF'], ['CAD', '$'], ['AUD', '$'], ['EUR', '€'], ['USD', '$']]) {
+    await p.click('[aria-label=Settings]'); await p.selectOption('#munt', m); await p.click('#dlgApp .hoofd');
+    assert.equal((await p.textContent('[data-action=cash] b')).replace(/\s/g, ''), t + '10.00');
+    if (m !== 'EUR') assert.doesNotMatch(await p.textContent('#main'), /€/);
+    await p.click('.nav >> text=Budget');
+    assert.equal(await veld(), `"${t}"`);
+    assert.equal(await p.locator('[data-eenheid=eten] option:checked').textContent(), t);
+    await p.click('#frmInst .hoofd');
+  }
+  await p.reload();
+  assert.deepEqual(await p.evaluate(() => [data.munt, data.uitgaven[0].bedrag, data.vast.eten]), ['USD', 1250, 10000]);
+  await p.click('[aria-label=Settings]');
+  assert.equal(await p.inputValue('#munt'), 'USD');
+  assert.equal(await p.evaluate(() => schoon({ ...data, munt: 'XXX' }).munt), 'EUR');
+});
+test('munt: komt mee naar een ander toestel, ook na een sync vanaf een oude versie', async () => {
+  const een = await toestel(), twee = await toestel();
+  await login(een);
+  await een.evaluate(() => { data.munt = 'GBP'; bewaar(); return sync(); });
+  await login(twee);
+  assert.equal(await twee.evaluate(() => data.munt), 'GBP');
+  const oud = JSON.parse(cloud.doc); delete oud.munt; oud.versie = 3;
+  cloud.doc = JSON.stringify(oud); cloud.versie++;
+  await nuSync(een);
+  assert.equal(await een.evaluate(() => data.munt), 'GBP');
+  assert.equal(JSON.parse(cloud.doc).munt, 'GBP');
+});
+
+/* ---------- Talen ---------- */
+/* Haalt elke T('...') en T`...${x}...` uit een bestand, met {0}, {1} op de plaats van de waarden. */
+function sleutels(js) {
+  const uit = [...js.matchAll(/\bT\('([^']+)'\)/g)].map(m => m[1]);
+  for (const m of js.matchAll(/\bT`/g)) {
+    let k = '', n = 0;
+    for (let i = m.index + 2; js[i] !== '`'; i++) {
+      if (js[i] !== '$' || js[i + 1] !== '{') { k += js[i]; continue; }
+      k += `{${n++}}`;
+      for (let diep = 1, j = i += 2; diep; j++) { if (js[j] === '{') diep++; if (js[j] === '}') diep--; i = j; }
+    }
+    uit.push(k);
+  }
+  return uit;
+}
+test('taal: elke tekst is in elke taal vertaald, met dezelfde waarden erin', async () => {
+  const p = await toestel();
+  const { V, vast } = await p.evaluate(() => {
+    const d = new DOMParser().parseFromString('<body>', 'text/html');
+    return fetch('index.html').then(r => r.text()).then(h => {
+      d.documentElement.innerHTML = h;
+      const w = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT), vast = [];
+      while (w.nextNode()) if (w.currentNode.data.trim()) vast.push(w.currentNode.data.trim());
+      for (const a of ['placeholder', 'aria-label']) for (const e of d.querySelectorAll(`[${a}]`)) vast.push(e.getAttribute(a));
+      return { V: VERTALING, vast };
+    });
+  });
+  const nodig = [...vast.filter(t => t !== 'Dodo Budget'), ...['app.js', 'sync.js', 'herkenning.js'].flatMap(f => sleutels(lees(f)))];
+  assert.ok(nodig.length > 250);
+  assert.deepEqual([...new Set(nodig)].filter(k => !V[k]), [], 'niet vertaald');
+  assert.deepEqual(Object.keys(V).filter(k => !nodig.includes(k)), [], 'nergens gebruikt');
+  const gaten = s => (s.match(/\{\d\}/g) || []).sort().join();
+  for (const [k, l] of Object.entries(V)) {
+    assert.equal(l.length, 6, k);
+    for (const t of l) { assert.ok(t && !t.includes('"'), k); assert.equal(gaten(t), gaten(k), k); }
+  }
+});
+test('taal: kiezen vertaalt alles, en bedragen en eigen gegevens blijven gelijk', async () => {
+  const p = await toestel({ voor: p => p.clock.install({ time: new Date('2026-12-21T12:00:00') }), data: { ...gegevens(uitgave('a', 'Food', 123450)), budgets: { '2026-12': 200000 }, vast: { eten: 150050 }, cats: [{ id: 'c-x', naam: 'Income', kleur: 8 }] } });
+  for (const [t, menu, maand] of [['nl', 'Transacties', 'December 2026'], ['fr', 'Opérations', 'Décembre 2026'], ['de', 'Buchungen', 'Dezember 2026'], ['es', 'Movimientos', 'Diciembre de 2026'], ['pt', 'Movimentos', 'Dezembro de 2026'], ['it', 'Movimenti', 'Dicembre 2026']]) {
+    await p.click('.top [data-action=app-instellingen]');
+    await Promise.all([p.waitForEvent('load'), p.selectOption('#taal', t)]);
+    assert.equal(await p.evaluate(() => document.documentElement.lang), t);
+    assert.equal(await p.textContent('.nav [data-page=uitgaven]'), menu);
+    assert.equal(await p.textContent('h1'), maand);
+    await p.click('.nav [data-action=instellingen]');
+    assert.equal(await p.inputValue('[data-deel=eten]'), '1500,50');
+    await p.click('#frmInst .hoofd');
+    assert.deepEqual(await p.evaluate(() => [data.vast.eten, data.budgets['2026-12'], data.uitgaven[0].naam, data.cats.find(c => c.id === 'c-x').naam]), [150050, 200000, 'Food', 'Income']);
+    await p.click('.nav [data-page=uitgaven]'); await p.fill('#zoek', '1234,50');
+    assert.equal(await p.locator('#main .rij').count(), 1);
+    await p.click('.nav [data-page=overzicht]');
+  }
+  assert.deepEqual(p.fouten, []);
+});
+test('taal: twee toestellen in een andere taal blijven niet over en weer synchroniseren', async () => {
+  const nl = await toestel({ voor: p => p.addInitScript(() => localStorage.setItem('mijn-budget-taal', 'nl')), data: gegevens(uitgave('a', 'Pizza')) }), en = await toestel();
+  await nl.click('.top [data-action=app-instellingen]'); await nl.click('#accountKnop');
+  await nl.fill('[name=email]', 'a@b.be'); await nl.fill('[name=wachtwoord]', 'geheim123'); await nl.click('#accountHoofd');
+  await nl.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await login(en); await nuSync(nl); await nuSync(en);
+  const v = cloud.versie;
+  await nuSync(nl); await nuSync(en); await nuSync(nl);
+  assert.equal(cloud.versie, v);
+  assert.deepEqual([await nl.evaluate(() => data.cats[0].naam), await en.evaluate(() => data.cats[0].naam)], ['Eten', 'Food']);
 });
 
 /* ---------- Dubbels in screenshots ---------- */
