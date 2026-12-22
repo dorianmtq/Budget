@@ -205,7 +205,6 @@ const actieBalk = (actie, tekst) => `<div class="acties">
 
 function teken() {
   if (persoon && !data.mensen.some(p => p.id === persoon)) persoon = null;
-  zetPlek();
   document.querySelectorAll('.nav [data-page]').forEach(b =>
     b.dataset.page === pagina ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   $('#main').innerHTML = { overzicht: tekenOverzicht, uitgaven: tekenTransacties, schulden: persoon ? tekenPersoon : tekenSchulden }[pagina]();
@@ -357,15 +356,12 @@ function tekenPersoon() {
 const rustig = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 /* Wisselt van scherm met een korte overgang. richting: 'vooruit', 'terug' of niets (vervagen). */
 function glad(doe, richting = '') {
-  const klaar = () => {
-    doe();
-    const m = $('#main');
-    m.classList.remove('nieuw'); void m.offsetWidth; m.classList.add('nieuw');
-    clearTimeout(glad.t); glad.t = setTimeout(() => m.classList.remove('nieuw'), 900);
-  };
-  if (!document.startViewTransition || rustig() || document.hidden) return klaar();
-  document.documentElement.dataset.richting = richting;
-  document.startViewTransition(klaar).finished.finally(() => delete document.documentElement.dataset.richting);
+  doe();
+  const m = $('#main');
+  m.classList.remove('nieuw'); void m.offsetWidth;
+  m.style.setProperty('--van', { vooruit: '18px', terug: '-18px' }[richting] || '0px');
+  m.classList.add('nieuw');
+  clearTimeout(glad.t); glad.t = setTimeout(() => m.classList.remove('nieuw'), 300);
 }
 /* Vensters schuiven weg in plaats van in één keer te verdwijnen. Intussen reageren ze niet meer, anders bewaart dubbel tikken twee keer. */
 {
@@ -421,30 +417,6 @@ function naar(p) {
   const volgorde = ['overzicht', 'uitgaven', 'schulden'], van = volgorde.indexOf(pagina), na = volgorde.indexOf(p);
   if (p === pagina && !persoon) return teken();
   glad(() => { pagina = p; persoon = null; history.replaceState(null, '', '#' + p); teken(); scrollTo(0, 0); }, na > van ? 'vooruit' : na < van ? 'terug' : '');
-}
-
-/* De bel in de onderste balk: schuift naar het open scherm, of volgt je vinger. */
-function zetPlek(n = ['overzicht', 'uitgaven', 'schulden'].indexOf(pagina)) { $('.nav').style.setProperty('--plek', n); }
-{
-  const nav = $('.nav'), knoppen = nav.querySelectorAll('button');
-  let start = null, plek = 0;
-  nav.addEventListener('pointerdown', e => { if (e.isPrimary && innerWidth < 760) start = e.clientX; });
-  nav.addEventListener('pointermove', e => {
-    if (start === null || (!nav.classList.contains('sleep') && Math.abs(e.clientX - start) < 6)) return;
-    if (!nav.classList.contains('sleep')) { nav.classList.add('sleep'); nav.setPointerCapture(e.pointerId); }
-    const eerste = knoppen[0].getBoundingClientRect();
-    plek = Math.max(0, Math.min(knoppen.length - 1, (e.clientX - eerste.left) / eerste.width - .5));
-    zetPlek(plek);
-  });
-  const los = e => {
-    const sleepte = nav.classList.contains('sleep');
-    start = null; nav.classList.remove('sleep');
-    if (!sleepte) return;
-    zetPlek();
-    if (e.type === 'pointerup') knoppen[Math.round(plek)].click();
-  };
-  nav.addEventListener('pointerup', los);
-  nav.addEventListener('pointercancel', los);
 }
 
 /* ---------- Vensters ---------- */
@@ -1014,7 +986,7 @@ setInterval(nieuweDag, 60000);
 /* ---------- Start ---------- */
 teken();
 $('#main').classList.add('nieuw');
-glad.t = setTimeout(() => $('#main').classList.remove('nieuw'), 900);
+glad.t = setTimeout(() => $('#main').classList.remove('nieuw'), 300);
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(console.error);
 
