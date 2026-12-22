@@ -1,6 +1,6 @@
 /* Zorgt dat de app ook zonder internet opent en screenshots via "Delen" kan ontvangen. */
 const APP = 'app-v6', LEZER = 'lezer-v1';
-const BESTANDEN = ['./', 'index.html', 'style.css', 'app.js', 'herkenning.js', 'sync.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
+const BESTANDEN = ['./', 'index.html', 'style.css', 'talen.js', 'app.js', 'herkenning.js', 'sync.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(APP).then(c => c.addAll(BESTANDEN.map(b => new Request(b, { cache: 'no-cache' })))).then(() => self.skipWaiting()));

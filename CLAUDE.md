@@ -2,10 +2,10 @@
 
 Budget-app zonder build-stap: gewone HTML, CSS en JavaScript. GitHub Pages zet `main` online, dus elke push naar `main` staat na een minuut live.
 
-- `app.js`: gegevens, schermen en vensters. `sync.js`: account en samenvoegen (Firebase). `herkenning.js`: screenshots lezen. `sw.js`: offline en "Delen" op Android.
+- `app.js`: gegevens, schermen en vensters. `sync.js`: account en samenvoegen (Firebase). `herkenning.js`: screenshots lezen. `talen.js`: vertalingen. `sw.js`: offline en "Delen" op Android.
 - `icon.svg` is de bron van het logo; de drie `icon-*.png` zijn daarvan gemaakt.
-- De scripts delen één globale scope en laden in deze volgorde: `herkenning.js`, `app.js`, `sync.js`.
-- Code en commentaar zijn in het Nederlands, de tekst in de app is in het Engels.
+- De scripts delen één globale scope en laden in deze volgorde: `talen.js`, `herkenning.js`, `app.js`, `sync.js`.
+- Code en commentaar zijn in het Nederlands, de tekst in de app is in het Engels en gaat door `T()`, met de vertalingen in `talen.js`.
 
 ## Werkwijze
 

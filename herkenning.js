@@ -110,10 +110,10 @@ function vindDatum(t, nu) {
 }
 
 /* ---------- Bedragen ---------- */
-const RE_BEDRAG = /([-+–—−]?)\s*(?:€|EUR)?\s*([-+–—−]?)\s*(\d{1,3}(?:[.,]\d{3})+|\d{1,6})\s?[.,]\s?(\d{2})(?![\d:%]|[.,]\d)\s*(?:€|EUR)?/gi;
-const RE_ROND = /([-+–—−]?)\s*(?:€|EUR)\s*([-+–—−]?)\s*(\d{1,6})(?![\d.,:%])()/gi;
+const RE_BEDRAG = /([-+–—−]?)\s*(?:€|EUR|(?:US|CA|A)?\$|USD|£|GBP|CHF|CAD|AUD)?\s*([-+–—−]?)\s*(\d{1,3}(?:[.,]\d{3})+|\d{1,6})\s?[.,]\s?(\d{2})(?![\d:%]|[.,]\d)\s*(?:€|EUR|(?:US|CA|A)?\$|USD|£|GBP|CHF|CAD|AUD)?/gi;
+const RE_ROND = /([-+–—−]?)\s*(?:€|EUR|(?:US|CA|A)?\$|USD|£|GBP|CHF|CAD|AUD)\s*([-+–—−]?)\s*(\d{1,6})(?![\d.,:%])()/gi;
 
-const RE_ROND_NA = /([-+–—−]?)()\s*(\d{1,6})()\s*(?:\u20ac|euro?\b)/gi;
+const RE_ROND_NA = /([-+–—−]?)()\s*(\d{1,6})()\s*(?:[€$£]|(?:euro?|USD|GBP|CHF|CAD|AUD)\b)/gi;
 
 function vindBedragen(t) {
   /* Niet midden in een langer getal beginnen. Geen lookbehind: iPhones van voor iOS 16.4 kennen dat niet. */
@@ -134,7 +134,7 @@ const RE_INKOMST = /(?:^|[^a-zà-ÿ])(salaris|salary|loon|wedde|vakantiegeld|ein
 const RE_UITGAVE = /(?:^|[^a-zà-ÿ])(betaling|kaartbetaling|bancontact|maestro|visa|mastercard|debit ?card|domicili[eë]ring|aankoop|geldopname|opname|withdrawal|payment to|aan:|to:|overschrijving naar|overboeking naar|naar rekening|betaald|paid|achat|paiement)(?![a-zà-ÿ])/i;
 
 function netjes(t) {
-  return t.replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, ' ').replace(/[€|_~«»<>=*©®°\\]/g, ' ')
+  return t.replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, ' ').replace(/[€$£|_~«»<>=*©®°\\]/g, ' ')
     .replace(/^[^a-zà-ÿ0-9]+|[^a-zà-ÿ0-9).]+$/gi, '').replace(/\s+/g, ' ')
     .replace(/^([a-z0-9]{1,2} )(?=[A-ZÀ-Ý])/, '').trim().slice(0, 80);
 }
@@ -155,7 +155,7 @@ function vindUitgaven(regels, nu) {
   const metBedrag = r.filter(x => x.b.length), metMin = metBedrag.filter(x => x.b[0].teken === '-');
   if (totalen.length && (metMin.length < 2 || metMin.length < metBedrag.length / 2)) {
     const naam = r.find(x => !x.b.length && !x.kopDatum && letters(x.rest) >= 3 && !RE_TOTAAL.test(x.t));
-    return [{ naam: naam?.rest || '', bedrag: Math.max(...totalen.flatMap(x => x.b.map(b => b.bedrag))), datum: r.find(x => x.datum)?.datum || nu, zonderDatum: !r.some(x => x.datum), aan: true, bon: true, merk: 'Total of a receipt.' }];
+    return [{ naam: naam?.rest || '', bedrag: Math.max(...totalen.flatMap(x => x.b.map(b => b.bedrag))), datum: r.find(x => x.datum)?.datum || nu, zonderDatum: !r.some(x => x.datum), aan: true, bon: true, merk: T('Total of a receipt.') }];
   }
 
   /* Lijst uit een bank-app. Staat er een datum boven de eerste betaling, dan zijn datums koppen. */
@@ -186,13 +186,13 @@ function vindUitgaven(regels, nu) {
   /* Inkomst of uitgave? Eerst het teken, dan de kleur, dan woorden zoals "salaris" of "betaling". */
   const min = uit.filter(u => u.teken === '-').length, plus = uit.filter(u => u.teken === '+').length;
   for (const u of uit) {
-    if (u.teken === '+') { u.inkomst = true; u.merk = 'Has a plus sign: money you received.'; }
+    if (u.teken === '+') { u.inkomst = true; u.merk = T('Has a plus sign: money you received.'); }
     else if (u.teken === '-') { /* uitgave */ }
-    else if (u.kleur === 'groen') { u.inkomst = true; u.merk = 'Amount is green: money you received.'; }
+    else if (u.kleur === 'groen') { u.inkomst = true; u.merk = T('Amount is green: money you received.'); }
     else if (u.kleur === 'rood') { /* uitgave */ }
-    else if (u.woordIn && !u.woordUit) { u.inkomst = true; u.merk = 'Looks like money you received (salary, refund, transfer in…).'; }
+    else if (u.woordIn && !u.woordUit) { u.inkomst = true; u.merk = T('Looks like money you received (salary, refund, transfer in…).'); }
     else if (u.woordUit) { /* uitgave */ }
-    else if (min && min >= uit.length / 2) { u.inkomst = true; u.merk = 'No minus sign, unlike the others: probably money you received.'; }
+    else if (min && min >= uit.length / 2) { u.inkomst = true; u.merk = T('No minus sign, unlike the others: probably money you received.'); }
     else if (plus && plus >= uit.length / 2) { /* zonder plus tussen plussen: uitgave */ }
     delete u.teken; delete u.kleur; delete u.woordIn; delete u.woordUit;
   }

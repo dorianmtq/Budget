@@ -3,20 +3,22 @@
 /* ---------- Gegevens ---------- */
 const SLEUTEL = 'mijn-budget-v1';
 const STANDAARD_CATS = [
-  { id: 'eten', naam: 'Food', kleur: 1 },
-  { id: 'uitgaan', naam: 'Going out', kleur: 2 },
-  { id: 'boodschappen', naam: 'Groceries', kleur: 3 },
-  { id: 'vervoer', naam: 'Transport', kleur: 4 },
-  { id: 'shoppen', naam: 'Shopping', kleur: 5 },
-  { id: 'gezondheid', naam: 'Health', kleur: 6 },
-  { id: 'wonen', naam: 'Home and bills', kleur: 7 },
-  { id: 'overig', naam: 'Other', kleur: 0 },
+  { id: 'eten', naam: T('Food'), kleur: 1 },
+  { id: 'uitgaan', naam: T('Going out'), kleur: 2 },
+  { id: 'boodschappen', naam: T('Groceries'), kleur: 3 },
+  { id: 'vervoer', naam: T('Transport'), kleur: 4 },
+  { id: 'shoppen', naam: T('Shopping'), kleur: 5 },
+  { id: 'gezondheid', naam: T('Health'), kleur: 6 },
+  { id: 'wonen', naam: T('Home and bills'), kleur: 7 },
+  { id: 'overig', naam: T('Other'), kleur: 0 },
 ];
+/* Alle munten hier hebben honderdsten, want bedragen zijn hele centen. */
+const MUNTEN = [['EUR', T('Euro')], ['USD', T('US dollar')], ['GBP', T('British pound')], ['CHF', T('Swiss franc')], ['CAD', T('Canadian dollar')], ['AUD', T('Australian dollar')]];
 /* bank = { bedrag, op }: beginbedrag, met alles vanaf dag 'op' erbij, zie bankNu(). null = nog niet ingevuld. spaar = saldo van de spaarrekening. */
 /* cash = beginbedrag; wat je nu hebt is dat plus alle cashtransacties, zie cashNu(). herhaal = elke maand opnieuw (met jaar: true elk jaar), tot = laatste maand die al gemaakt is. */
 /* delen = grens in procent van het budget, vast = grens in centen. Een soort heeft er hoogstens een van de twee. */
 /* Verhoog versie bij elk nieuw veld: een toestel met een oudere app stopt dan met synchroniseren in plaats van het te wissen. */
-const leegData = () => ({ versie: 3, cash: 0, bank: null, spaar: 0, budgets: {}, delen: {}, vast: {}, cats: structuredClone(STANDAARD_CATS), uitgaven: [], inkomsten: [], mensen: [], schulden: [], herhaal: [] });
+const leegData = () => ({ versie: 4, munt: 'EUR', cash: 0, bank: null, spaar: 0, budgets: {}, delen: {}, vast: {}, cats: structuredClone(STANDAARD_CATS), uitgaven: [], inkomsten: [], mensen: [], schulden: [], herhaal: [] });
 
 const isDatum = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isCent = n => Number.isSafeInteger(n) && n >= 0;
@@ -27,6 +29,7 @@ const goedId = id => typeof id === 'string' && /^[a-z0-9-]+$/.test(id) ? id : ni
 function schoon(r) {
   if (!r || typeof r !== 'object' || !Array.isArray(r.uitgaven) || !Array.isArray(r.schulden)) return null;
   const d = leegData();
+  if (MUNTEN.some(([m]) => m === r.munt)) d.munt = r.munt;
   if (Number.isSafeInteger(r.cash)) d.cash = r.cash;
   if (Number.isSafeInteger(r.spaar)) d.spaar = r.spaar;
   if (r.bank && Number.isSafeInteger(r.bank.bedrag) && isDatum(r.bank.op)) d.bank = { bedrag: r.bank.bedrag, op: r.bank.op };
@@ -74,7 +77,7 @@ function bewaar() {
   $('#toast').textContent = '';
   let gelukt = true;
   try { localStorage.setItem(SLEUTEL, JSON.stringify(data)); }
-  catch { gelukt = false; toast('Could not save. Your browser storage is full or blocked.'); }
+  catch { gelukt = false; toast(T('Could not save. Your browser storage is full or blocked.')); }
   teken();
   return gelukt;
 }
@@ -91,13 +94,16 @@ function metTerug(tekst, doe) {
 /* ---------- Hulpjes ---------- */
 function $(s) { return document.querySelector(s); }
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const geldFmt = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
-const geld = c => geldFmt.format(c / 100).replace('-', '−');
-const invoer = c => c ? (c / 100).toFixed(2) : '';
+const geldFmt = Object.fromEntries(MUNTEN.map(([m]) => [m, new Intl.NumberFormat(LOCALE, { style: 'currency', currency: m, currencyDisplay: 'narrowSymbol' })]));
+const geld = c => geldFmt[data.munt].format(c / 100).replace('-', '−');
+const muntTeken = (m = data.munt) => geldFmt[m].formatToParts(0).find(d => d.type === 'currency').value;
+const invoer = c => c ? (c / 100).toFixed(2).replace('.', TAAL === 'en' ? '.' : ',') : '';
+const hoofdletter = s => s[0].toUpperCase() + s.slice(1);
+const vet = s => `<strong>${s}</strong>`;
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const vandaag = () => iso(new Date());
 const alsDatum = s => { const [j, m, d] = s.split('-').map(Number); return new Date(j, m - 1, d || 1); };
-const datumTekst = (s, o) => alsDatum(s).toLocaleDateString('en-GB', o);
+const datumTekst = (s, o) => alsDatum(s).toLocaleDateString(LOCALE, o);
 const som = l => l.reduce((t, x) => t + x.bedrag, 0);
 const open = s => s.klaar ? 0 : s.bedrag - s.betaald;
 const cashNu = () => data.cash + som(data.inkomsten.filter(u => u.cash)) - som(data.uitgaven.filter(u => u.cash));
@@ -105,9 +111,9 @@ const cashNu = () => data.cash + som(data.inkomsten.filter(u => u.cash)) - som(d
 const opBank = op => { const l = l => som(l.filter(u => !u.cash && u.datum >= op && u.datum <= vandaag())); return l(data.inkomsten) - l(data.uitgaven); };
 const bankNu = () => data.bank ? data.bank.bedrag + opBank(data.bank.op) : null;
 const REKENING = {
-  bank: { naam: 'Personal account', nu: bankNu, zet: c => { data.bank = { bedrag: c - opBank(vandaag()), op: vandaag() }; }, uitleg: 'Look it up in your bank app. After this, what you add from today on is counted by itself, except what you pay in cash.' },
-  spaar: { naam: 'Savings account', nu: () => data.spaar, zet: c => { data.spaar = c; }, uitleg: 'Use “Move money” when you save something or take it out.' },
-  cash: { naam: 'Cash', nu: cashNu, zet: c => { data.cash += c - cashNu(); }, uitleg: 'Tick “Paid in cash” on a transaction and this changes by itself.' },
+  bank: { naam: T('Personal account'), nu: bankNu, zet: c => { data.bank = { bedrag: c - opBank(vandaag()), op: vandaag() }; }, uitleg: T('Look it up in your bank app. After this, what you add from today on is counted by itself, except what you pay in cash.') },
+  spaar: { naam: T('Savings account'), nu: () => data.spaar, zet: c => { data.spaar = c; }, uitleg: T('Use “Move money” when you save something or take it out.') },
+  cash: { naam: T('Cash'), nu: cashNu, zet: c => { data.cash += c - cashNu(); }, uitleg: T('Tick “Paid in cash” on a transaction and this changes by itself.') },
 };
 const catVan = id => data.cats.find(c => c.id === id) || data.cats.at(-1);
 const naamVan = id => data.mensen.find(p => p.id === id)?.naam || '';
@@ -117,7 +123,7 @@ const openSom = (k, p) => data.schulden.filter(s => s.kant === k && (!p || s.per
 
 /* "12,50", "1.234,50", "1,234.50" en "€ 12" naar centen; null als het geen bedrag is. */
 function leesBedrag(t) {
-  t = String(t).replace(/[€\s]/g, '');
+  t = String(t).replace(/[€$£\s]|CHF/gi, '');
   if (!t) return 0;
   if (/^\d{1,3}([.,]\d{3})+([.,]\d{1,2})?$/.test(t)) {
     const m = t.match(/^(.*?)(?:[.,](\d{1,2}))?$/);
@@ -133,10 +139,10 @@ function budgetVoor(m) {
 }
 const grensVoor = (id, budget) => data.vast[id] || Math.round(budget * (data.delen[id] || 0) / 100);
 function dagNaam(s) {
-  if (s === vandaag()) return 'Today';
+  if (s === vandaag()) return T('Today');
   const g = new Date(); g.setDate(g.getDate() - 1);
-  if (s === iso(g)) return 'Yesterday';
-  return datumTekst(s, { weekday: 'long', day: 'numeric', month: 'long', ...(s.slice(0, 4) !== vandaag().slice(0, 4) && { year: 'numeric' }) });
+  if (s === iso(g)) return T('Yesterday');
+  return hoofdletter(datumTekst(s, { weekday: 'long', day: 'numeric', month: 'long', ...(s.slice(0, 4) !== vandaag().slice(0, 4) && { year: 'numeric' }) }));
 }
 /* ---------- Elke maand of elk jaar herhalen ---------- */
 const andereMaand = (m, n) => { const d = alsDatum(m + '-01'); d.setMonth(d.getMonth() + n); return iso(d).slice(0, 7); };
@@ -159,13 +165,13 @@ function vulHerhaal() {
 /* Wat je vast betaalt per maand; een jaarlijkse kost telt voor een twaalfde. */
 const vastPerMaand = () => Math.round(som(data.herhaal.filter(h => !h.in && !h.jaar)) + som(data.herhaal.filter(h => !h.in && h.jaar)) / 12);
 function tekenHerhaal() {
-  $('#herhaalLijst').innerHTML = data.herhaal.length ? `<p class="uitleg">You pay <strong>${geld(vastPerMaand())}</strong> a month. Yearly costs count for one twelfth.</p><ul class="rijen">${data.herhaal.map(h => {
-    const naam = esc(h.naam || (h.in ? 'Income' : catVan(h.cat).naam));
+  $('#herhaalLijst').innerHTML = data.herhaal.length ? `<p class="uitleg">${T`You pay ${vet(geld(vastPerMaand()))} a month. Yearly costs count for one twelfth.`}</p><ul class="rijen">${data.herhaal.map(h => {
+    const naam = esc(h.naam || (h.in ? T('Income') : catVan(h.cat).naam));
     const laatste = [...data.uitgaven, ...data.inkomsten].filter(u => herhaalVan(u.id) === h).sort((a, b) => b.datum.localeCompare(a.datum))[0];
     const tag = laatste ? 'button' : 'span';
-    return `<li class="schuld"><${tag} class="rij" ${laatste ? `type="button" data-action="open-uitgave" data-id="${laatste.id}"` : ''}><span class="midden"><span class="naam">${naam}</span><small>${h.jaar ? 'Every year' : 'Every month'} · next on ${datumTekst(dagIn(volgende(h), h.dag), { day: 'numeric', month: 'long', ...(h.jaar && { year: 'numeric' }) })}</small></span>
-      <span class="num ${h.in ? 'plus' : ''}">${h.in ? '+' : ''}${geld(h.bedrag)}</span></${tag}><button type="button" class="kruis" data-action="stop-herhaal" data-id="${h.id}" aria-label="Stop ${naam}">×</button></li>`;
-  }).join('')}</ul>` : '<p class="uitleg">Add your rent, salary, subscriptions or insurance once. The app then puts them in your list by itself, every month or every year.</p>';
+    return `<li class="schuld"><${tag} class="rij" ${laatste ? `type="button" data-action="open-uitgave" data-id="${laatste.id}"` : ''}><span class="midden"><span class="naam">${naam}</span><small>${h.jaar ? T('Every year') : T('Every month')} · ${T`next on ${datumTekst(dagIn(volgende(h), h.dag), { day: 'numeric', month: 'long', ...(h.jaar && { year: 'numeric' }) })}`}</small></span>
+      <span class="num ${h.in ? 'plus' : ''}">${h.in ? '+' : ''}${geld(h.bedrag)}</span></${tag}><button type="button" class="kruis" data-action="stop-herhaal" data-id="${h.id}" aria-label="${T`Stop ${naam}`}">×</button></li>`;
+  }).join('')}</ul>` : `<p class="uitleg">${T('Add your rent, salary, subscriptions or insurance once. The app then puts them in your list by itself, every month or every year.')}</p>`;
 }
 let toastTimer;
 function toast(tekst, terug) {
@@ -173,7 +179,7 @@ function toast(tekst, terug) {
   t.textContent = tekst;
   if (terug) {
     const b = document.createElement('button');
-    b.textContent = 'Undo';
+    b.textContent = T('Undo');
     b.onclick = () => { t.textContent = ''; terug(); };
     t.append(b);
   } else t.append(Object.assign(document.createElement('span'), { style: 'width:10px' }));
@@ -197,14 +203,17 @@ const ICOON = {
   links: svg('m15 5-7 7 7 7'), rechts: svg('m9 5 7 7-7 7'), vink: svg('m5 13 4 4L19 7'),
 };
 const maandKop = () => `<header class="kop">
-  <button class="pijl" data-action="maand" data-stap="-1" aria-label="Previous month">${ICOON.links}</button>
-  <h1>${datumTekst(maand + '-01', { month: 'long', year: 'numeric' })}</h1>
-  <button class="pijl" data-action="maand" data-stap="1" aria-label="Next month">${ICOON.rechts}</button></header>`;
+  <button class="pijl" data-action="maand" data-stap="-1" aria-label="${T('Previous month')}">${ICOON.links}</button>
+  <h1>${hoofdletter(datumTekst(maand + '-01', { month: 'long', year: 'numeric' }))}</h1>
+  <button class="pijl" data-action="maand" data-stap="1" aria-label="${T('Next month')}">${ICOON.rechts}</button></header>`;
 const actieBalk = (actie, tekst) => `<div class="acties">
-  <button class="knop" data-action="scan">${ICOON.foto}Screenshot</button>
+  <button class="knop" data-action="scan">${ICOON.foto}${T('Screenshot')}</button>
   <button class="knop hoofd" data-action="${actie}">${ICOON.plus}${tekst}</button></div>`;
 
 function teken() {
+  /* Voor het teken in de invoervelden. */
+  const m = muntTeken(), stijl = document.documentElement.style;
+  stijl.setProperty('--munt', `"${m}"`); stijl.setProperty('--munt-lengte', m.length);
   if (persoon && !data.mensen.some(p => p.id === persoon)) persoon = null;
   document.querySelectorAll('.nav [data-page]').forEach(b =>
     b.dataset.page === pagina ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
@@ -217,53 +226,53 @@ function tekenOverzicht() {
   const budget = budgetVoor(maand), rest = budget - totaal;
   let held;
   if (!budget) {
-    held = `<section class="kaart held"><p class="zacht">Spent</p><p class="groot">${geld(totaal)}</p>
-      <p class="zacht">Set a monthly budget to see how much you have left.</p>
-      <p style="margin-top:14px"><button class="knop hoofd" data-action="instellingen">Set budget</button></p></section>`;
+    held = `<section class="kaart held"><p class="zacht">${T('Spent')}</p><p class="groot">${geld(totaal)}</p>
+      <p class="zacht">${T('Set a monthly budget to see how much you have left.')}</p>
+      <p style="margin-top:14px"><button class="knop hoofd" data-action="instellingen">${T('Set budget')}</button></p></section>`;
   } else {
     let tip = '';
     /* Vaste kosten die deze maand nog komen, gaan eerst van het dagbedrag af. */
     const komt = som(data.herhaal.filter(h => !h.in && volgende(h) === maand)), vrij = rest - komt;
     if (maand === vandaag().slice(0, 7) && rest > 0) {
       const nu = new Date(), dagen = new Date(nu.getFullYear(), nu.getMonth() + 1, 0).getDate() - nu.getDate() + 1;
-      tip = `<p class="tip">${komt ? `<strong>${geld(komt)}</strong> of fixed costs still to come. ` : ''}${vrij > 0 ? `That ${komt ? 'leaves' : 'is'} <strong>${geld(Math.floor(vrij / dagen))}</strong> a day for ${dagen} more ${dagen === 1 ? 'day' : 'days'}.` : `That is ${geld(-vrij)} more than you have left.`}</p>`;
+      tip = `<p class="tip">${komt ? T`${vet(geld(komt))} of fixed costs still to come.` + ' ' : ''}${vrij <= 0 ? T`That is ${geld(-vrij)} more than you have left.` : dagen === 1 ? T`That leaves ${vet(geld(vrij))} for today.` : komt ? T`That leaves ${vet(geld(Math.floor(vrij / dagen)))} a day for ${dagen} more days.` : T`That is ${vet(geld(Math.floor(vrij / dagen)))} a day for ${dagen} more days.`}</p>`;
     }
-    held = `<section class="kaart held"><p class="zacht">${rest < 0 ? 'Over budget' : 'Left to spend'}</p>
+    held = `<section class="kaart held"><p class="zacht">${rest < 0 ? T('Over budget') : T('Left to spend')}</p>
       <p class="groot ${rest < 0 ? 'rood' : ''}">${geld(Math.abs(rest))}</p>
-      <div class="meter ${rest < 0 ? 'over' : ''}" role="img" aria-label="${pct(totaal, budget)} of your budget used"><i style="width:${Math.min(100, totaal / budget * 100)}%"></i></div>
-      <div class="onder"><span>${geld(totaal)} of ${geld(budget)}</span><strong>${pct(totaal, budget)} used</strong></div>${tip}</section>`;
+      <div class="meter ${rest < 0 ? 'over' : ''}" role="img" aria-label="${T`${pct(totaal, budget)} of your budget used`}"><i style="width:${Math.min(100, totaal / budget * 100)}%"></i></div>
+      <div class="onder"><span>${T`${geld(totaal)} of ${geld(budget)}`}</span><strong>${T`${pct(totaal, budget)} used`}</strong></div>${tip}</section>`;
   }
 
   const groepen = data.cats.map(c => ({ c, t: som(lijst.filter(u => u.cat === c.id)) })).filter(g => g.t > 0);
-  const verdeling = groepen.length ? `<section class="kaart"><h2>Where does your money go?</h2>
+  const verdeling = groepen.length ? `<section class="kaart"><h2>${T('Where does your money go?')}</h2>
     <div class="stapel">${groepen.map(g => `<button style="${kleur(g.c)};flex:${g.t} 1 0" data-licht="${g.c.id}" data-action="filter" data-cat="${g.c.id}" aria-label="${esc(g.c.naam)}: ${pct(g.t, totaal)}" title="${esc(g.c.naam)}: ${pct(g.t, totaal)}, ${geld(g.t)}"></button>`).join('')}</div>
     <ul class="rijen">${[...groepen].sort((a, b) => b.t - a.t).map(g => {
       const grens = grensVoor(g.c.id, budget), over = grens && g.t > grens;
-      const onder = grens ? `<small class="${over ? 'rood' : ''}">${over ? `${geld(g.t - grens)} over your ${geld(grens)} limit` : `${geld(grens - g.t)} left of ${geld(grens)}`}</small>` : '';
+      const onder = grens ? `<small class="${over ? 'rood' : ''}">${over ? T`${geld(g.t - grens)} over your ${geld(grens)} limit` : T`${geld(grens - g.t)} left of ${geld(grens)}`}</small>` : '';
       return `<li data-rij="${g.c.id}"><button class="rij" data-action="filter" data-cat="${g.c.id}"><span class="stip" style="${kleur(g.c)}"></span>
         <span class="midden"><span class="naam">${esc(g.c.naam)}</span>${onder}</span><span class="num zacht">${geld(g.t)}</span><span class="pct num">${pct(g.t, totaal)}</span></button></li>`;
     }).join('')}</ul></section>`
-    : `<section class="kaart leeg"><h2>No spending this month yet</h2><p>Add an expense yourself, or pick a screenshot of your banking app or a photo of a receipt.</p></section>`;
+    : `<section class="kaart leeg"><h2>${T('No spending this month yet')}</h2><p>${T('Add an expense yourself, or pick a screenshot of your banking app or a photo of a receipt.')}</p></section>`;
 
   const tegels = `<div class="saldi">
-    <button data-action="filter" data-cat="_in"><span class="zacht">Income</span><b>${geld(inkomen)}</b></button>
-    <button data-action="filter" data-cat=""><span class="zacht">Income − spending</span><b class="${inkomen < totaal ? 'rood' : ''}">${geld(inkomen - totaal)}</b></button>
-    <button data-action="naar-schuld" data-kant="geven"><span class="zacht">I owe</span><b>${geld(openSom('geven'))}</b></button>
-    <button data-action="naar-schuld" data-kant="krijgen"><span class="zacht">Owed to me</span><b>${geld(openSom('krijgen'))}</b></button>
-    <button data-action="vaste-kosten" class="breed"><span class="zacht">Fixed costs a month</span><b>${geld(vastPerMaand())}</b></button></div>`;
+    <button data-action="filter" data-cat="_in"><span class="zacht">${T('Income')}</span><b>${geld(inkomen)}</b></button>
+    <button data-action="filter" data-cat=""><span class="zacht">${T('Income − spending')}</span><b class="${inkomen < totaal ? 'rood' : ''}">${geld(inkomen - totaal)}</b></button>
+    <button data-action="naar-schuld" data-kant="geven"><span class="zacht">${T('I owe')}</span><b>${geld(openSom('geven'))}</b></button>
+    <button data-action="naar-schuld" data-kant="krijgen"><span class="zacht">${T('Owed to me')}</span><b>${geld(openSom('krijgen'))}</b></button>
+    <button data-action="vaste-kosten" class="breed"><span class="zacht">${T('Fixed costs a month')}</span><b>${geld(vastPerMaand())}</b></button></div>`;
   /* Zonder account staan de gegevens enkel op dit toestel: herinner na 30 dagen aan een back-up. */
   const vorige = uitOpslag(BACKUP_SLEUTEL), heeftData = !uitOpslag('mijn-budget-sessie') && data.uitgaven.length + data.inkomsten.length + data.schulden.length > 0;
-  const herinner = heeftData && (!vorige || Date.now() - alsDatum(vorige) > 30 * 864e5) ? `<section class="kaart"><h2>Time for a backup</h2>
-    <p class="zacht">${vorige ? `Your last backup was on ${datumTekst(vorige, { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'You have no backup yet.'} Your data is only on this device.</p>
-    <p style="margin-top:12px"><button class="knop" data-action="backup">Save backup</button></p></section>` : '';
-  return maandKop() + `<div class="raster"><div class="kolom">${held}${tekenRekeningen()}${tegels}${herinner}</div><div class="kolom">${verdeling}${tekenMaanden()}</div></div>` + actieBalk('nieuwe-uitgave', 'Add');
+  const herinner = heeftData && (!vorige || Date.now() - alsDatum(vorige) > 30 * 864e5) ? `<section class="kaart"><h2>${T('Time for a backup')}</h2>
+    <p class="zacht">${vorige ? T`Your last backup was on ${datumTekst(vorige, { day: 'numeric', month: 'long', year: 'numeric' })}.` : T('You have no backup yet.')} ${T('Your data is only on this device.')}</p>
+    <p style="margin-top:12px"><button class="knop" data-action="backup">${T('Save backup')}</button></p></section>` : '';
+  return maandKop() + `<div class="raster"><div class="kolom">${held}${tekenRekeningen()}${tegels}${herinner}</div><div class="kolom">${verdeling}${tekenMaanden()}</div></div>` + actieBalk('nieuwe-uitgave', T('Add'));
 }
 
 function tekenRekeningen() {
   const alles = Object.entries(REKENING), samen = alles.reduce((t, [, r]) => t + (r.nu() || 0), 0);
-  return `<section class="kaart"><div class="kop"><h2>My money</h2><strong class="num" id="samen">${geld(samen)}</strong></div>
-    <ul class="rijen">${alles.map(([id, r]) => `<li><button class="rij" data-action="${id}"><span class="midden naam">${r.naam}</span><b class="num ${r.nu() < 0 ? 'rood' : ''}">${r.nu() === null ? 'Set balance' : geld(r.nu())}</b></button></li>`).join('')}</ul>
-    <p><button class="knop" data-action="schuif">Move money</button></p></section>`;
+  return `<section class="kaart"><div class="kop"><h2>${T('My money')}</h2><strong class="num" id="samen">${geld(samen)}</strong></div>
+    <ul class="rijen">${alles.map(([id, r]) => `<li><button class="rij" data-action="${id}"><span class="midden naam">${r.naam}</span><b class="num ${r.nu() < 0 ? 'rood' : ''}">${r.nu() === null ? T('Set balance') : geld(r.nu())}</b></button></li>`).join('')}</ul>
+    <p><button class="knop" data-action="schuif">${T('Move money')}</button></p></section>`;
 }
 /* Zes maanden naast elkaar: open balk = inkomsten, volle balk = uitgaven. */
 function tekenMaanden() {
@@ -275,18 +284,18 @@ function tekenMaanden() {
   const max = Math.max(...per.flatMap(p => [p.uit, p.inn])), nu = vandaag();
   const vorige = andereMaand(maand, -1), tot = dagIn(vorige, Number(nu.slice(8)));
   const toen = som(data.uitgaven.filter(u => u.datum.startsWith(vorige) && u.datum <= tot));
-  return `<section class="kaart"><h2>Month by month</h2>
-    <p class="legende zacht"><span><i class="in"></i>Income</span><span><i></i>Spending</span></p>
+  return `<section class="kaart"><h2>${T('Month by month')}</h2>
+    <p class="legende zacht"><span><i class="in"></i>${T('Income')}</span><span><i></i>${T('Spending')}</span></p>
     <div class="maanden">${per.map(p => {
-      const t = `${datumTekst(p.m + '-01', { month: 'long', year: 'numeric' })}: ${geld(p.inn)} income, ${geld(p.uit)} spent`;
-      return `<button data-action="naar-maand" data-maand="${p.m}" aria-label="${t}" title="${t}" ${p.m === maand ? 'aria-current="true"' : ''}><span class="balken"><i class="in" style="height:${p.inn / max * 100}%"></i><i style="height:${p.uit / max * 100}%"></i></span>${datumTekst(p.m + '-01', { month: 'short' })}<small class="num">${p.uit ? '€' + Math.round(p.uit / 100).toLocaleString('en-IE') : '–'}</small></button>`;
+      const t = T`${datumTekst(p.m + '-01', { month: 'long', year: 'numeric' })}: ${geld(p.inn)} income, ${geld(p.uit)} spent`;
+      return `<button data-action="naar-maand" data-maand="${p.m}" aria-label="${t}" title="${t}" ${p.m === maand ? 'aria-current="true"' : ''}><span class="balken"><i class="in" style="height:${p.inn / max * 100}%"></i><i style="height:${p.uit / max * 100}%"></i></span>${datumTekst(p.m + '-01', { month: 'short' })}<small class="num">${p.uit ? muntTeken() + Math.round(p.uit / 100).toLocaleString(LOCALE) : '–'}</small></button>`;
     }).join('')}</div>
-    ${maand === nu.slice(0, 7) && toen ? `<p class="uitleg">By this day last month you had spent ${geld(toen)}.</p>` : ''}</section>`;
+    ${maand === nu.slice(0, 7) && toen ? `<p class="uitleg">${T`By this day last month you had spent ${geld(toen)}.`}</p>` : ''}</section>`;
 }
 
 function tekenTransacties() {
-  const z = zoek.trim().toLowerCase(), soort = u => u.cat ? catVan(u.cat).naam : 'Income';
-  const past = u => (!z || `${u.naam} ${soort(u)} ${invoer(u.bedrag)}`.toLowerCase().includes(z.replace(/(\d),(\d)/, '$1.$2'))) && (filter !== '_vast' || herhaalVan(u.id));
+  const z = zoek.trim().toLowerCase(), soort = u => u.cat ? catVan(u.cat).naam : T('Income');
+  const past = u => (!z || `${u.naam} ${soort(u)} ${(u.bedrag / 100).toFixed(2)}`.toLowerCase().includes(z.replace(/(\d),(\d)/, '$1.$2'))) && (filter !== '_vast' || herhaalVan(u.id));
   const inMaand = l => l.filter(u => (alles || u.datum.startsWith(maand)) && past(u));
   const uit = filter === '_in' ? [] : inMaand(data.uitgaven).filter(u => !filter || filter === '_uit' || filter === '_vast' || u.cat === filter);
   const inn = !filter || filter === '_in' || filter === '_vast' ? inMaand(data.inkomsten).map(u => ({ ...u, in: true })) : [];
@@ -296,61 +305,61 @@ function tekenTransacties() {
   const rij = u => {
     const c = u.in ? null : catVan(u.cat);
     return `<li><button class="rij" data-action="open-uitgave" data-id="${u.id}"><span class="stip ${u.in ? 'in' : ''}" ${c ? `style="${kleur(c)}"` : ''}></span>
-      <span class="midden"><span class="naam">${esc(u.naam || (c ? c.naam : 'Income'))}</span><small>${[esc(soort(u)), herhaalVan(u.id) && (herhaalVan(u.id).jaar ? 'every year' : 'every month'), u.cash && 'cash'].filter(Boolean).join(' · ')}</small></span>
+      <span class="midden"><span class="naam">${esc(u.naam || (c ? c.naam : T('Income')))}</span><small>${[esc(soort(u)), herhaalVan(u.id) && (herhaalVan(u.id).jaar ? T('every year') : T('every month')), u.cash && T('cash')].filter(Boolean).join(' · ')}</small></span>
       <span class="num ${u.in ? 'plus' : ''}">${u.in ? '+' : ''}${geld(u.bedrag)}</span></button></li>`;
   };
   const inhoud = lijst.length ? [...dagen].map(([d, l]) => {
     const s = som(l.filter(u => !u.in));
-    return `<div class="dag"><span>${dagNaam(d)}</span><span class="num">${s ? geld(s) + ' spent' : ''}</span></div><ul class="rijen">${l.map(rij).join('')}</ul>`;
-  }).join('') : `<div class="leeg"><h2>Nothing here yet</h2><p>${z ? 'No transactions match your search.' : filter ? `No transactions of this kind${alles ? '' : ' this month'}.` : `Add your first expense or income${alles ? '' : ' of this month'}.`}</p></div>`;
+    return `<div class="dag"><span>${dagNaam(d)}</span><span class="num">${s ? T`${geld(s)} spent` : ''}</span></div><ul class="rijen">${l.map(rij).join('')}</ul>`;
+  }).join('') : `<div class="leeg"><h2>${T('Nothing here yet')}</h2><p>${z ? T('No transactions match your search.') : filter ? alles ? T('No transactions of this kind.') : T('No transactions of this kind this month.') : alles ? T('Add your first expense or income.') : T('Add your first expense or income of this month.')}</p></div>`;
   const optie = (w, t) => `<option value="${w}" ${w === filter ? 'selected' : ''}>${esc(t)}</option>`;
-  const totalen = [filter !== '_in' && `${geld(som(uit))} spent`, inn.length && `<span class="plus">+${geld(som(inn))}</span>`].filter(Boolean).join('<br>');
-  return (alles ? '<header class="kop"><h1>All transactions</h1></header>' : maandKop())
-    + `<button class="knop" data-action="alle-maanden">${alles ? 'Show one month' : 'Show all months'}</button><input type="search" id="zoek" value="${esc(zoek)}" placeholder="Search name, category or amount" aria-label="Search transactions" autocomplete="off"><div class="kop"><select id="filter" aria-label="Show" style="max-width:200px">${optie('', 'Everything')}${optie('_uit', 'All expenses')}${optie('_in', 'Income')}${optie('_vast', 'Fixed costs and income')}
-    <optgroup label="Category">${data.cats.map(c => optie(c.id, c.naam)).join('')}</optgroup></select>
-    <strong class="num totalen">${totalen}</strong></div><section class="kaart" id="lijst">${inhoud}</section>` + actieBalk('nieuwe-uitgave', 'Add');
+  const totalen = [filter !== '_in' && T`${geld(som(uit))} spent`, inn.length && `<span class="plus">+${geld(som(inn))}</span>`].filter(Boolean).join('<br>');
+  return (alles ? `<header class="kop"><h1>${T('All transactions')}</h1></header>` : maandKop())
+    + `<button class="knop" data-action="alle-maanden">${alles ? T('Show one month') : T('Show all months')}</button><input type="search" id="zoek" value="${esc(zoek)}" placeholder="${T('Search name, category or amount')}" aria-label="${T('Search transactions')}" autocomplete="off"><div class="kop"><select id="filter" aria-label="${T('Show')}" style="max-width:200px">${optie('', T('Everything'))}${optie('_uit', T('All expenses'))}${optie('_in', T('Income'))}${optie('_vast', T('Fixed costs and income'))}
+    <optgroup label="${T('Category')}">${data.cats.map(c => optie(c.id, c.naam)).join('')}</optgroup></select>
+    <strong class="num totalen">${totalen}</strong></div><section class="kaart" id="lijst">${inhoud}</section>` + actieBalk('nieuwe-uitgave', T('Add'));
 }
 
 function schuldRij(s, bijPersoon) {
   const laat = s.tegen && !s.klaar && s.tegen < vandaag();
-  const richting = s.kant === 'geven' ? 'You owe' : 'Owes you';
-  const info = [bijPersoon ? s.nota && richting : s.nota && esc(s.nota), s.betaald && !s.klaar && `${geld(s.betaald)} of ${geld(s.bedrag)} paid back`,
-    s.tegen && !s.klaar && `${laat ? 'overdue since' : 'due'} ${datumTekst(s.tegen, { day: 'numeric', month: 'long' })}`].filter(Boolean).join(' · ');
+  const richting = s.kant === 'geven' ? T('You owe') : T('Owes you');
+  const info = [bijPersoon ? s.nota && richting : s.nota && esc(s.nota), s.betaald && !s.klaar && T`${geld(s.betaald)} of ${geld(s.bedrag)} paid back`,
+    s.tegen && !s.klaar && (laat ? T`overdue since ${datumTekst(s.tegen, { day: 'numeric', month: 'long' })}` : T`due ${datumTekst(s.tegen, { day: 'numeric', month: 'long' })}`)].filter(Boolean).join(' · ');
   const titel = bijPersoon ? esc(s.nota || richting) : esc(naamVan(s.persoon));
-  return `<li class="schuld ${s.klaar ? 'klaar' : ''}"><button class="vink" data-action="vink" data-id="${s.id}" aria-pressed="${s.klaar}" aria-label="${titel}: settled"><span>${ICOON.vink}</span></button>
+  return `<li class="schuld ${s.klaar ? 'klaar' : ''}"><button class="vink" data-action="vink" data-id="${s.id}" aria-pressed="${s.klaar}" aria-label="${T`${titel}: settled`}"><span>${ICOON.vink}</span></button>
     <button class="rij" data-action="open-schuld" data-id="${s.id}"><span class="midden"><span class="naam">${titel}</span>${info ? `<small class="${laat ? 'rood' : ''}">${info}</small>` : ''}</span>
     <strong class="num">${geld(s.klaar ? s.bedrag : open(s))}</strong></button></li>`;
 }
 function schuldLijst(lijst, leeg, bijPersoon) {
   const nog = lijst.filter(s => !s.klaar).sort((a, b) => (a.tegen || '9').localeCompare(b.tegen || '9')), klaar = lijst.filter(s => s.klaar);
   return `<section class="kaart">${nog.length ? `<ul class="rijen">${nog.map(s => schuldRij(s, bijPersoon)).join('')}</ul>` : leeg}</section>
-    ${klaar.length ? `<section class="kaart"><details><summary>Settled (${klaar.length})</summary><ul class="rijen">${klaar.map(s => schuldRij(s, bijPersoon)).join('')}</ul></details></section>` : ''}`;
+    ${klaar.length ? `<section class="kaart"><details><summary>${T`Settled (${klaar.length})`}</summary><ul class="rijen">${klaar.map(s => schuldRij(s, bijPersoon)).join('')}</ul></details></section>` : ''}`;
 }
 
 function tekenSchulden() {
-  const leeg = `<div class="leeg"><h2>${kant === 'geven' ? 'You owe nobody' : 'Nobody owes you'}</h2><p>Add who, how much and what for. Tap the circle once it is paid.</p></div>`;
+  const leeg = `<div class="leeg"><h2>${kant === 'geven' ? T('You owe nobody') : T('Nobody owes you')}</h2><p>${T('Add who, how much and what for. Tap the circle once it is paid.')}</p></div>`;
   const mensen = [...data.mensen].sort((a, b) => a.naam.localeCompare(b.naam)).map(p => {
     const net = openSom('krijgen', p.id) - openSom('geven', p.id);
     return `<li><button class="rij" data-action="persoon" data-id="${p.id}"><span class="midden"><span class="naam">${esc(p.naam)}</span>
-      <small>${net > 0 ? 'owes you' : net < 0 ? 'you owe' : 'all settled'}</small></span>${net ? `<strong class="num">${geld(Math.abs(net))}</strong>` : ''}<span class="zacht pijltje">${ICOON.rechts}</span></button></li>`;
+      <small>${net > 0 ? T('owes you') : net < 0 ? T('you owe') : T('all settled')}</small></span>${net ? `<strong class="num">${geld(Math.abs(net))}</strong>` : ''}<span class="zacht pijltje">${ICOON.rechts}</span></button></li>`;
   }).join('');
-  return `<header class="kop"><h1>Debts</h1></header>
+  return `<header class="kop"><h1>${T('Debts')}</h1></header>
     <div class="saldi">
-      <button data-action="kant" data-kant="geven" aria-pressed="${kant === 'geven'}"><span class="zacht">I owe</span><b>${geld(openSom('geven'))}</b></button>
-      <button data-action="kant" data-kant="krijgen" aria-pressed="${kant === 'krijgen'}"><span class="zacht">Owed to me</span><b>${geld(openSom('krijgen'))}</b></button></div>
+      <button data-action="kant" data-kant="geven" aria-pressed="${kant === 'geven'}"><span class="zacht">${T('I owe')}</span><b>${geld(openSom('geven'))}</b></button>
+      <button data-action="kant" data-kant="krijgen" aria-pressed="${kant === 'krijgen'}"><span class="zacht">${T('Owed to me')}</span><b>${geld(openSom('krijgen'))}</b></button></div>
     <div class="raster"><div class="kolom">${schuldLijst(data.schulden.filter(s => s.kant === kant), leeg)}</div>
-    <div class="kolom"><section class="kaart"><div class="kop"><h2>People</h2><button class="knop" data-action="nieuwe-persoon">${ICOON.plus}Person</button></div>
-      ${mensen ? `<ul class="rijen">${mensen}</ul>` : '<p class="uitleg">Add the people you share costs with. You then see per person who owes what.</p>'}</section></div></div>` + actieBalk('nieuwe-schuld', 'Debt');
+    <div class="kolom"><section class="kaart"><div class="kop"><h2>${T('People')}</h2><button class="knop" data-action="nieuwe-persoon">${ICOON.plus}${T('Person')}</button></div>
+      ${mensen ? `<ul class="rijen">${mensen}</ul>` : `<p class="uitleg">${T('Add the people you share costs with. You then see per person who owes what.')}</p>`}</section></div></div>` + actieBalk('nieuwe-schuld', T('Debt'));
 }
 
 function tekenPersoon() {
   const naam = esc(naamVan(persoon)), geven = openSom('geven', persoon), krijgen = openSom('krijgen', persoon), net = krijgen - geven;
-  return `<header class="kop"><button class="pijl" data-action="persoon-dicht" aria-label="Back to debts">${ICOON.links}</button><h1 class="lang">${naam}</h1>
-      <button class="knop" data-action="open-persoon">Edit</button></header>
-    <section class="kaart held"><p class="zacht">${net > 0 ? `${naam} owes you` : net < 0 ? `You owe ${naam}` : 'All settled'}</p><p class="groot">${geld(Math.abs(net))}</p>
-      ${geven && krijgen ? `<p class="zacht">You owe ${geld(geven)} and get ${geld(krijgen)} back.</p>` : ''}
-      ${geven || krijgen ? '<p style="margin-top:12px"><button class="knop" data-action="alles-klaar">Settle everything</button></p>' : ''}</section>
-    ${schuldLijst(data.schulden.filter(s => s.persoon === persoon), `<div class="leeg"><h2>No open debts</h2><p>Add one with the button below.</p></div>`, true)}` + actieBalk('nieuwe-schuld', 'Debt');
+  return `<header class="kop"><button class="pijl" data-action="persoon-dicht" aria-label="${T('Back to debts')}">${ICOON.links}</button><h1 class="lang">${naam}</h1>
+      <button class="knop" data-action="open-persoon">${T('Edit')}</button></header>
+    <section class="kaart held"><p class="zacht">${net > 0 ? T`${naam} owes you` : net < 0 ? T`You owe ${naam}` : T('All settled')}</p><p class="groot">${geld(Math.abs(net))}</p>
+      ${geven && krijgen ? `<p class="zacht">${T`You owe ${geld(geven)} and get ${geld(krijgen)} back.`}</p>` : ''}
+      ${geven || krijgen ? `<p style="margin-top:12px"><button class="knop" data-action="alles-klaar">${T('Settle everything')}</button></p>` : ''}</section>
+    ${schuldLijst(data.schulden.filter(s => s.persoon === persoon), `<div class="leeg"><h2>${T('No open debts')}</h2><p>${T('Add one with the button below.')}</p></div>`, true)}` + actieBalk('nieuwe-schuld', T('Debt'));
 }
 
 /* ---------- Animaties ---------- */
@@ -402,7 +411,7 @@ for (const d of document.querySelectorAll('dialog')) {
   kop.className = 'vensterkop';
   titel.replaceWith(kop);
   kop.append(titel);
-  kop.insertAdjacentHTML('beforeend', '<button type="button" class="pijl" data-action="sluit" aria-label="Close"><svg class="icoon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>');
+  kop.insertAdjacentHTML('beforeend', `<button type="button" class="pijl" data-action="sluit" aria-label="${T('Close')}"><svg class="icoon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`);
   let start = null, trekt = false;
   const terug = () => { if (trekt) { d.style.transition = 'transform .2s'; d.style.transform = ''; } start = null; trekt = false; };
   d.addEventListener('touchstart', e => {
@@ -442,10 +451,10 @@ const fout = (f, t) => { f.querySelector('.fout').textContent = t; };
 /* Keuzelijst met mensen, met een tekstveld dat verschijnt bij "New person". */
 function persoonVeld(gekozen, nieuweNaam = '') {
   const nieuw = !gekozen && (!!nieuweNaam || !data.mensen.length);
-  return `<select data-persoon aria-label="Person"><option value="">Choose a person</option>
+  return `<select data-persoon aria-label="${T('Person')}"><option value="">${T('Choose a person')}</option>
     ${[...data.mensen].sort((a, b) => a.naam.localeCompare(b.naam)).map(p => `<option value="${p.id}" ${p.id === gekozen ? 'selected' : ''}>${esc(p.naam)}</option>`).join('')}
-    <option value="_nieuw" ${nieuw ? 'selected' : ''}>+ New person</option></select>
-    <input data-persoon-naam aria-label="Name of the new person" placeholder="Name" autocomplete="off" maxlength="60" value="${esc(nieuweNaam)}" ${nieuw ? '' : 'hidden'}>`;
+    <option value="_nieuw" ${nieuw ? 'selected' : ''}>+ ${T('New person')}</option></select>
+    <input data-persoon-naam aria-label="${T('Name of the new person')}" placeholder="${T('Name')}" autocomplete="off" maxlength="60" value="${esc(nieuweNaam)}" ${nieuw ? '' : 'hidden'}>`;
 }
 /* Geeft { id } of { naam } terug, of null als er niets gekozen is. Maakt nog niemand aan. */
 function leesPersoon(vak) {
@@ -457,14 +466,14 @@ const persoonId = k => k.id || maakPersoon(k.naam).id;
 function toonType() {
   const f = $('#frmUitgave'), inn = f.elements.type.value === 'in';
   $('#catVeld').hidden = inn;
-  $('#cashLabel').textContent = inn ? 'Received in cash' : 'Paid in cash';
-  $('#naamLabel').textContent = inn ? 'Where from?' : 'What for?';
-  f.elements.naam.placeholder = inn ? 'For example: salary' : 'For example: pizza with friends';
+  $('#cashLabel').textContent = inn ? T('Received in cash') : T('Paid in cash');
+  $('#naamLabel').textContent = inn ? T('Where from?') : T('What for?');
+  f.elements.naam.placeholder = inn ? T('For example: salary') : T('For example: pizza with friends');
 }
 function openUitgave(u, inn) {
   const f = $('#frmUitgave'), v = f.elements;
   bezigId = u?.id || null;
-  $('#titelUitgave').textContent = u ? 'Edit transaction' : 'New transaction';
+  $('#titelUitgave').textContent = u ? T('Edit transaction') : T('New transaction');
   f.querySelector('.weg').hidden = !u;
   v.type.value = inn ? 'in' : 'uit';
   v.cat.innerHTML = catOpties(u?.cat || (data.cats.some(c => c.id === filter) ? filter : 'eten'));
@@ -493,8 +502,8 @@ $('#frmUitgave').elements.naam.oninput = e => {
 $('#frmUitgave').onsubmit = e => {
   e.preventDefault();
   const f = e.target, v = f.elements, bedrag = leesBedrag(v.bedrag.value);
-  if (!bedrag) return fout(f, 'Enter an amount, for example 12.50.');
-  if (!isDatum(v.datum.value)) return fout(f, 'Choose a date.');
+  if (!bedrag) return fout(f, T('Enter an amount, for example 12.50.'));
+  if (!isDatum(v.datum.value)) return fout(f, T('Choose a date.'));
   const u = { id: bezigId || nieuwId(), bedrag, naam: v.naam.value.trim(), datum: v.datum.value, ...(v.cash.checked && { cash: true }) };
   /* Stond een nieuwe vaste kost deze maand al in de lijst, dan gaat die herhalen in plaats van dubbel te tellen. */
   const al = !bezigId && v.herhaal.value && u.naam && (v.type.value === 'in' ? data.inkomsten : data.uitgaven).find(x => x.datum.startsWith(u.datum.slice(0, 7)) && x.bedrag === bedrag && lijktOp(x.naam, u.naam) && !herhaalVan(x.id));
@@ -518,7 +527,7 @@ $('#frmUitgave').onsubmit = e => {
 function openSchuld(s) {
   const f = $('#frmSchuld'), v = f.elements;
   bezigId = s?.id || null;
-  $('#titelSchuld').textContent = s ? 'Edit debt' : 'New debt';
+  $('#titelSchuld').textContent = s ? T('Edit debt') : T('New debt');
   f.querySelector('.weg').hidden = !s;
   v.kant.value = s?.kant || kant;
   $('#schuldPersoon').innerHTML = persoonVeld(s?.persoon || persoon);
@@ -532,9 +541,9 @@ function openSchuld(s) {
 $('#frmSchuld').onsubmit = e => {
   e.preventDefault();
   const f = e.target, v = f.elements, bedrag = leesBedrag(v.bedrag.value), betaald = leesBedrag(v.betaald.value), wie = leesPersoon($('#schuldPersoon'));
-  if (!wie) return fout(f, 'Choose a person, or add a new one.');
-  if (!bedrag) return fout(f, 'Enter an amount, for example 12.50.');
-  if (betaald === null || betaald > bedrag) return fout(f, '“Already paid back” cannot be more than the amount.');
+  if (!wie) return fout(f, T('Choose a person, or add a new one.'));
+  if (!bedrag) return fout(f, T('Enter an amount, for example 12.50.'));
+  if (betaald === null || betaald > bedrag) return fout(f, T('“Already paid back” cannot be more than the amount.'));
   const oud = data.schulden.find(x => x.id === bezigId);
   const klaar = betaald === bedrag || !!(oud?.klaar && oud.bedrag === bedrag && oud.betaald === betaald);
   const s = { id: bezigId || nieuwId(), kant: v.kant.value, persoon: persoonId(wie), bedrag, betaald, nota: v.nota.value.trim(), tegen: v.tegen.value, klaar };
@@ -547,7 +556,7 @@ $('#frmSchuld').onsubmit = e => {
 function openPersoon(p) {
   const f = $('#frmPersoon');
   bezigId = p?.id || null;
-  $('#titelPersoon').textContent = p ? 'Edit person' : 'New person';
+  $('#titelPersoon').textContent = p ? T('Edit person') : T('New person');
   f.querySelector('.weg').hidden = !p;
   f.elements.naam.value = p?.naam || '';
   fout(f, '');
@@ -557,8 +566,8 @@ function openPersoon(p) {
 $('#frmPersoon').onsubmit = e => {
   e.preventDefault();
   const f = e.target, naam = f.elements.naam.value.trim();
-  if (!naam) return fout(f, 'Enter a name.');
-  if (data.mensen.some(p => p.id !== bezigId && p.naam.toLowerCase() === naam.toLowerCase())) return fout(f, 'You already have someone with that name.');
+  if (!naam) return fout(f, T('Enter a name.'));
+  if (data.mensen.some(p => p.id !== bezigId && p.naam.toLowerCase() === naam.toLowerCase())) return fout(f, T('You already have someone with that name.'));
   const p = data.mensen.find(x => x.id === bezigId);
   if (p) p.naam = naam;
   else maakPersoon(naam);
@@ -569,9 +578,9 @@ $('#frmPersoon').onsubmit = e => {
 $('#frmCash').onsubmit = e => {
   e.preventDefault();
   const f = e.target, t = f.elements.cash.value.trim(), min = rekening === 'bank' && /^[-−]/.test(t), b = leesBedrag(min ? t.slice(1) : t), c = min && b ? -b : b;
-  if (c === null) return fout(f, 'Enter an amount, for example 45.50.');
+  if (c === null) return fout(f, T('Enter an amount, for example 45.50.'));
   $('#dlgCash').close();
-  metTerug(`${REKENING[rekening].naam} updated.`, () => REKENING[rekening].zet(c));
+  metTerug(T`${REKENING[rekening].naam} updated.`, () => REKENING[rekening].zet(c));
 };
 let rekening = 'cash';
 function openSaldo(id) {
@@ -586,20 +595,21 @@ function openSaldo(id) {
 $('#frmSchuif').onsubmit = e => {
   e.preventDefault();
   const f = e.target, v = f.elements, bedrag = leesBedrag(v.bedrag.value), van = REKENING[v.van.value], naar = REKENING[v.naar.value];
-  if (!bedrag) return fout(f, 'Enter an amount, for example 50.');
-  if (van === naar) return fout(f, 'Choose two different places.');
-  if (van.nu() === null || naar.nu() === null) return fout(f, 'First set the balance of your personal account.');
-  if (van !== REKENING.bank && bedrag > van.nu()) return fout(f, `There is only ${geld(van.nu())} in ${van.naam.toLowerCase()}.`);
+  if (!bedrag) return fout(f, T('Enter an amount, for example 50.'));
+  if (van === naar) return fout(f, T('Choose two different places.'));
+  if (van.nu() === null || naar.nu() === null) return fout(f, T('First set the balance of your personal account.'));
+  if (van !== REKENING.bank && bedrag > van.nu()) return fout(f, T`${van.naam} has only ${geld(van.nu())}.`);
   $('#dlgSchuif').close();
-  metTerug(`${geld(bedrag)} moved.`, () => { van.zet(van.nu() - bedrag); naar.zet(naar.nu() + bedrag); });
+  metTerug(T`${geld(bedrag)} moved.`, () => { van.zet(van.nu() - bedrag); naar.zet(naar.nu() + bedrag); });
 };
 
 let conceptCats = [];
 function openInst() {
   const f = $('#frmInst');
+  /* '€' staat hier voor een bedrag, in welke munt ook. */
   conceptCats = data.cats.map(c => ({ ...c, eenheid: data.delen[c.id] ? '%' : '€', deel: data.delen[c.id] || invoer(data.vast[c.id]) }));
   f.elements.budget.value = invoer(budgetVoor(maand));
-  $('#budgetLabel').textContent = 'Budget per month, from ' + datumTekst(maand + '-01', { month: 'long', year: 'numeric' });
+  $('#budgetLabel').textContent = T`Budget per month, from ${datumTekst(maand + '-01', { month: 'long', year: 'numeric' })}`;
   $('#nieuweCat').value = '';
   fout(f, '');
   tekenDelen();
@@ -607,9 +617,9 @@ function openInst() {
 }
 function tekenDelen() {
   $('#verdeling').innerHTML = conceptCats.map(c => `<div class="deel"><span class="stip" style="${kleur(c)}"></span><span>${esc(c.naam)}<output class="num"></output></span>
-    <input inputmode="decimal" data-deel="${c.id}" value="${esc(c.deel)}" aria-label="Limit for ${esc(c.naam)}">
-    <select data-eenheid="${c.id}" aria-label="Unit for ${esc(c.naam)}">${['€', '%'].map(x => `<option ${x === c.eenheid ? 'selected' : ''}>${x}</option>`).join('')}</select>
-    ${STANDAARD_CATS.some(s => s.id === c.id) ? '<span></span>' : `<button type="button" class="kruis" data-action="cat-weg" data-id="${c.id}" aria-label="Delete ${esc(c.naam)}">×</button>`}</div>`).join('');
+    <input inputmode="decimal" data-deel="${c.id}" value="${esc(c.deel)}" aria-label="${T`Limit for ${esc(c.naam)}`}">
+    <select data-eenheid="${c.id}" aria-label="${T`Unit for ${esc(c.naam)}`}">${['€', '%'].map(x => `<option value="${x}" ${x === c.eenheid ? 'selected' : ''}>${x === '€' ? muntTeken() : x}</option>`).join('')}</select>
+    ${STANDAARD_CATS.some(s => s.id === c.id) ? '<span></span>' : `<button type="button" class="kruis" data-action="cat-weg" data-id="${c.id}" aria-label="${T`Delete ${esc(c.naam)}`}">×</button>`}</div>`).join('');
   rekenDelen();
 }
 const leesPct = t => Number(String(t).replace(',', '.').replace('%', '').trim() || 0);
@@ -619,10 +629,10 @@ function rekenDelen() {
   for (const c of conceptCats) {
     const cent = c.eenheid === '€' ? leesBedrag(c.deel) || 0 : Math.round(b * (leesPct(c.deel) || 0) / 100);
     t += cent;
-    $(`[data-deel="${c.id}"]`).closest('.deel').querySelector('output').textContent = !cent || !b ? '' : c.eenheid === '€' ? `${pct(cent, b)} of budget` : geld(cent);
+    $(`[data-deel="${c.id}"]`).closest('.deel').querySelector('output').textContent = !cent || !b ? '' : c.eenheid === '€' ? T`${pct(cent, b)} of budget` : geld(cent);
   }
   const over = b && t > b;
-  $('#verdeeld').textContent = !t ? '' : !b ? `Your limits add up to ${geld(t)}.` : over ? `Your limits add up to ${geld(t)}, ${geld(t - b)} more than your budget.` : `${geld(t)} of ${geld(b)} divided, ${geld(b - t)} free.`;
+  $('#verdeeld').textContent = !t ? '' : !b ? T`Your limits add up to ${geld(t)}.` : over ? T`Your limits add up to ${geld(t)}, ${geld(t - b)} more than your budget.` : T`${geld(t)} of ${geld(b)} divided, ${geld(b - t)} free.`;
   $('#verdeeld').classList.toggle('rood', !!over);
 }
 $('#frmInst').oninput = e => {
@@ -643,7 +653,7 @@ $('#nieuweCat').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); 
 function catErbij() {
   const n = $('#nieuweCat').value.trim();
   if (!n) return;
-  if (conceptCats.some(c => c.naam.toLowerCase() === n.toLowerCase())) return fout($('#frmInst'), 'That category already exists.');
+  if (conceptCats.some(c => c.naam.toLowerCase() === n.toLowerCase())) return fout($('#frmInst'), T('That category already exists.'));
   /* Er zijn acht goed te onderscheiden kleuren; daarna wordt een soort grijs. */
   conceptCats.splice(-1, 0, { id: 'c-' + nieuwId(), naam: n, kleur: conceptCats.some(c => c.kleur === 8) ? 0 : 8, deel: '', eenheid: '€' });
   $('#nieuweCat').value = '';
@@ -653,21 +663,21 @@ function catErbij() {
 $('#frmInst').onsubmit = e => {
   e.preventDefault();
   const f = e.target, b = leesBedrag(f.elements.budget.value), delen = {}, vast = {};
-  if (b === null) return fout(f, 'Enter a valid budget, for example 1200.');
+  if (b === null) return fout(f, T('Enter a valid budget, for example 1200.'));
   for (const c of conceptCats) {
     if (c.eenheid === '€') {
       const w = leesBedrag(c.deel);
-      if (w === null) return fout(f, `Enter a valid amount for ${c.naam}, for example 150.`);
+      if (w === null) return fout(f, T`Enter a valid amount for ${c.naam}, for example 150.`);
       if (w) vast[c.id] = w;
     } else {
       const p = leesPct(c.deel);
-      if (!(p >= 0 && p <= 100)) return fout(f, `The percentage for ${c.naam} must be between 0 and 100.`);
+      if (!(p >= 0 && p <= 100)) return fout(f, T`The percentage for ${c.naam} must be between 0 and 100.`);
       if (p) delen[c.id] = p;
     }
   }
   $('#dlgInst').close();
   /* Met Undo: een verwijderde soort zet zijn uitgaven op "Other". */
-  metTerug('Budget saved.', () => {
+  metTerug(T('Budget saved.'), () => {
     if (b !== budgetVoor(maand)) data.budgets[maand] = b;
     data.delen = delen;
     data.vast = vast;
@@ -713,22 +723,22 @@ function merkDubbels(fotos) {
   let uniek = [];
   for (const foto of fotos) {
     /* Een detailscherm toont het bedrag groot bovenaan en nog eens bij "Bedrag". */
-    for (const v of foto) if (/^(bedrag|amount|montant)$/.test(kern(v.naam)) && foto.some(x => x !== v && x.bedrag === v.bedrag)) v.dubbel = 'Same amount as another line in this screenshot.';
+    for (const v of foto) if (/^(bedrag|amount|montant)$/.test(kern(v.naam)) && foto.some(x => x !== v && x.bedrag === v.bedrag)) v.dubbel = T('Same amount as another line in this screenshot.');
     const rest = foto.filter(v => !v.dubbel);
     const paren = zoekGelijken(rest, uniek, [(u, v) => zelfdeDag(u, v) && naam(u, v), (u, v) => (u.zonderDatum || v.zonderDatum) && naam(u, v)]);
-    for (const v of paren.keys()) v.dubbel = 'Also in an earlier screenshot.';
+    for (const v of paren.keys()) v.dubbel = T('Also in an earlier screenshot.');
     uniek = [...uniek, ...rest.filter(v => !v.dubbel)];
   }
   const bestaand = [...data.uitgaven, ...data.inkomsten.map(u => ({ ...u, inkomst: true }))];
   /* Een bank boekt vaak een paar dagen na de aankoop. */
   const paren = zoekGelijken(uniek, bestaand, [(u, v) => zelfdeDag(u, v) && naam(u, v),
     (u, v) => dagenTussen(u.datum, v.datum) <= (v.zonderDatum ? 7 : 3) && naam(u, v), zelfdeDag]);
-  for (const [v, u] of paren) v.dubbel = `You already have “${u.naam || 'no description'}” on ${datumTekst(u.datum, { day: 'numeric', month: 'long' })}. Tick this if it is a different payment.`;
+  for (const [v, u] of paren) v.bestaat = true, v.dubbel = T`You already have “${u.naam || T('no description')}” on ${datumTekst(u.datum, { day: 'numeric', month: 'long' })}. Tick this if it is a different payment.`;
 }
 
 async function startScan(bestanden) {
   bestanden = [...bestanden].filter(b => b.type.startsWith('image/'));
-  if (!bestanden.length) return toast('Choose an image.');
+  if (!bestanden.length) return toast(T('Choose an image.'));
   const nr = ++scanNr, status = $('#scanStatus'), f = $('#frmScan');
   vondsten = []; scanTekst = '';
   fout(f, '');
@@ -737,17 +747,17 @@ async function startScan(bestanden) {
   f.elements.doel.value = pagina === 'schulden' ? 'schuld' : 'geld';
   fotoUrls.forEach(u => URL.revokeObjectURL(u));
   fotoUrls = bestanden.map(b => URL.createObjectURL(b));
-  $('#scanFotos').innerHTML = fotoUrls.map(u => `<img src="${u}" alt="Chosen screenshot">`).join('');
+  $('#scanFotos').innerHTML = fotoUrls.map(u => `<img src="${u}" alt="${T('Chosen screenshot')}">`).join('');
   document.querySelectorAll('dialog[open]').forEach(d => d.close());
   scanNr = nr;
   $('#dlgScan').showModal();
   status.innerHTML = '<span></span><div class="meter"><i style="width:0"></i></div>';
   const meld = (t, p) => { if (nr === scanNr && status.querySelector('i')) { status.firstChild.textContent = t; status.querySelector('i').style.width = p * 100 + '%'; } };
-  meld('Getting the reader ready. The first time takes a little longer.', 0);
+  meld(T('Getting the reader ready. The first time takes a little longer.'), 0);
   const gevonden = [];
   try {
     for (const [i, b] of bestanden.entries()) {
-      const rijen = await leesAfbeelding(b, p => meld(bestanden.length > 1 ? `Reading screenshot ${i + 1} of ${bestanden.length}` : 'Reading screenshot', (i + p) / bestanden.length));
+      const rijen = await leesAfbeelding(b, p => meld(bestanden.length > 1 ? T`Reading screenshot ${i + 1} of ${bestanden.length}` : T('Reading screenshot'), (i + p) / bestanden.length));
       if (nr !== scanNr) return;
       scanTekst += rijen.join('\n') + '\n';
       const nieuw = vindUitgaven(rijen, vandaag());
@@ -757,12 +767,12 @@ async function startScan(bestanden) {
     if (nr !== scanNr) return;
     console.error(err);
     status.textContent = '';
-    return fout(f, navigator.onLine ? 'This image could not be read. Try another screenshot.' : 'The first time, you need internet to download the reader. Try again when you are online.');
+    return fout(f, navigator.onLine ? T('This image could not be read. Try another screenshot.') : T('The first time, you need internet to download the reader. Try again when you are online.'));
   }
   merkDubbels(gevonden);
   vondsten = gevonden.flat();
   if (!vondsten.length) {
-    status.textContent = 'No amounts found. Try a sharper screenshot, or add it yourself.';
+    status.textContent = T('No amounts found. Try a sharper screenshot, or add it yourself.');
     return;
   }
   tekenScan();
@@ -782,8 +792,8 @@ function raadPersoon(v) {
 function tekenScan() {
   if (!vondsten.length) return;
   const schuld = scanDoel() === 'schuld';
-  $('#scanStatus').textContent = schuld ? 'Check who each amount is for. Only ticked items are added.' : 'Check that everything is right. Only ticked items are added.';
-  const datum = v => `<input type="date" data-v="datum" value="${v.datum}" aria-label="Date">`;
+  $('#scanStatus').textContent = schuld ? T('Check who each amount is for. Only ticked items are added.') : T('Check that everything is right. Only ticked items are added.');
+  const datum = v => `<input type="date" data-v="datum" value="${v.datum}" aria-label="${T('Date')}">`;
   $('#scanLijst').innerHTML = vondsten.map(v => {
     let aan = v.aan, merk = v.merk, naam = v.naam, rest;
     if (schuld) {
@@ -792,18 +802,18 @@ function tekenScan() {
       aan = vondsten.length === 1 || !!(w.id || w.naam);
       merk = '';
       const al = data.schulden.find(s => !s.klaar && s.persoon === w.id && s.bedrag === v.bedrag);
-      if (v.dubbel && !v.dubbel.startsWith('You')) { aan = false; merk = v.dubbel; }
-      if (al) { aan = false; merk = 'You already have an open debt of this amount with this person. Tick this if it is a different one.'; }
-      rest = `<select data-v="kant" aria-label="Direction"><option value="geven" ${kant === 'geven' ? 'selected' : ''}>I owe them</option><option value="krijgen" ${kant === 'krijgen' ? 'selected' : ''}>They owe me</option></select>
+      if (v.dubbel && !v.bestaat) { aan = false; merk = v.dubbel; }
+      if (al) { aan = false; merk = T('You already have an open debt of this amount with this person. Tick this if it is a different one.'); }
+      rest = `<select data-v="kant" aria-label="${T('Direction')}"><option value="geven" ${kant === 'geven' ? 'selected' : ''}>${T('I owe them')}</option><option value="krijgen" ${kant === 'krijgen' ? 'selected' : ''}>${T('They owe me')}</option></select>
         <div class="persoonveld">${persoonVeld(w.id, w.naam)}</div>`;
     } else {
       const c = raadSoort(v.naam, data.uitgaven), cat = v.inkomst ? '_in' : data.cats.some(x => x.id === c) ? c : 'overig';
       if (v.dubbel) { aan = false; merk = v.dubbel; }
-      rest = `<select data-v="cat" aria-label="Category"><option value="_in" ${cat === '_in' ? 'selected' : ''}>Income</option><optgroup label="Expense">${catOpties(cat)}</optgroup></select>${datum(v)}`;
+      rest = `<select data-v="cat" aria-label="${T('Category')}"><option value="_in" ${cat === '_in' ? 'selected' : ''}>${T('Income')}</option><optgroup label="${T('Expense')}">${catOpties(cat)}</optgroup></select>${datum(v)}`;
     }
-    return `<div class="vondst"><input type="checkbox" data-v="aan" ${aan ? 'checked' : ''} aria-label="Add this one">
-      <input data-v="naam" value="${esc(naam)}" maxlength="80" placeholder="What for?" aria-label="What for">
-      <span class="euro"><input data-v="bedrag" inputmode="decimal" value="${invoer(v.bedrag)}" aria-label="Amount"></span>
+    return `<div class="vondst"><input type="checkbox" data-v="aan" ${aan ? 'checked' : ''} aria-label="${T('Add this one')}">
+      <input data-v="naam" value="${esc(naam)}" maxlength="80" placeholder="${T('What for?')}" aria-label="${T('What for')}">
+      <span class="euro"><input data-v="bedrag" inputmode="decimal" value="${invoer(v.bedrag)}" aria-label="${T('Amount')}"></span>
       <div class="rest">${rest}</div>${merk ? `<p class="merk">${esc(merk)}</p>` : ''}</div>`;
   }).join('');
   telScan();
@@ -811,9 +821,9 @@ function tekenScan() {
 function telScan() {
   const vakken = [...document.querySelectorAll('.vondst')];
   vakken.forEach(v => v.classList.toggle('uit', !v.querySelector('[data-v=aan]').checked));
-  const n = vakken.filter(v => !v.classList.contains('uit')).length, k = $('#scanOpslaan'), w = scanDoel() === 'schuld' ? 'debt' : 'transaction';
+  const n = vakken.filter(v => !v.classList.contains('uit')).length, k = $('#scanOpslaan'), schuld = scanDoel() === 'schuld';
   k.hidden = !n;
-  k.textContent = `Add ${n} ${w}${n === 1 ? '' : 's'}`;
+  k.textContent = schuld ? (n === 1 ? T('Add 1 debt') : T`Add ${n} debts`) : (n === 1 ? T('Add 1 transaction') : T`Add ${n} transactions`);
 }
 $('#frmScan').onchange = e => { fout($('#frmScan'), ''); e.target.name === 'doel' ? tekenScan() : telScan(); };
 $('#frmScan').onsubmit = e => {
@@ -821,20 +831,20 @@ $('#frmScan').onsubmit = e => {
   const f = e.target, schuld = scanDoel() === 'schuld', nieuw = [];
   for (const vak of document.querySelectorAll('.vondst:not(.uit)')) {
     const w = n => vak.querySelector(`[data-v=${n}]`).value, bedrag = leesBedrag(w('bedrag')), naam = w('naam').trim();
-    const welke = naam ? `“${naam}”` : 'the item without a description';
-    if (!bedrag) return fout(f, `Check the amount of ${welke}.`);
+    const welke = naam ? `“${naam}”` : T('the item without a description');
+    if (!bedrag) return fout(f, T`Check the amount of ${welke}.`);
     if (schuld) {
       const wie = leesPersoon(vak);
-      if (!wie) return fout(f, `Choose a person for ${welke}.`);
+      if (!wie) return fout(f, T`Choose a person for ${welke}.`);
       nieuw.push({ wie, kant: w('kant'), bedrag, nota: naam });
     } else {
-      if (!isDatum(w('datum'))) return fout(f, `Check the date of ${welke}.`);
+      if (!isDatum(w('datum'))) return fout(f, T`Check the date of ${welke}.`);
       nieuw.push({ bedrag, naam, cat: w('cat'), datum: w('datum') });
     }
   }
   if (!nieuw.length) return;
   $('#dlgScan').close();
-  const n = nieuw.length, tekst = schuld ? (n === 1 ? 'Debt added.' : n + ' debts added.') : (n === 1 ? 'Transaction added.' : n + ' transactions added.');
+  const n = nieuw.length, tekst = schuld ? (n === 1 ? T('Debt added.') : T`${n} debts added.`) : (n === 1 ? T('Transaction added.') : T`${n} transactions added.`);
   metTerug(tekst, () => {
     for (const { wie, cat, ...x } of nieuw) {
       if (schuld) data.schulden.push({ id: nieuwId(), persoon: persoonId(wie), betaald: 0, tegen: '', klaar: false, ...x });
@@ -862,12 +872,12 @@ function download(naam, inhoud, type) {
 }
 /* Puntkomma's, een komma in bedragen en de BOM: zo opent Excel in België het meteen goed. */
 function csv() {
-  const rijen = [...data.inkomsten.map(u => [u.datum, 'Income', '', u, 1]), ...data.uitgaven.map(u => [u.datum, 'Expense', catVan(u.cat).naam, u, -1])]
+  const rijen = [...data.inkomsten.map(u => [u.datum, T('Income'), '', u, 1]), ...data.uitgaven.map(u => [u.datum, T('Expense'), catVan(u.cat).naam, u, -1])]
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([d, t, c, u, s]) => [d, t, tekst(c), tekst(u.naam), (s * u.bedrag / 100).toFixed(2).replace('.', ','), u.cash ? 'yes' : '']);
+    .map(([d, t, c, u, s]) => [d, t, tekst(c), tekst(u.naam), (s * u.bedrag / 100).toFixed(2).replace('.', ','), u.cash ? T('yes') : '']);
   /* Een naam die met = of + begint, zou Excel als formule uitvoeren. */
   function tekst(x) { return /^[=+\-@\t]/.test(x) ? "'" + x : x; }
-  download(`dodo-budget-${vandaag()}.csv`, '\ufeff' + [['Date', 'Type', 'Category', 'Description', 'Amount', 'Cash'], ...rijen].map(r => r.map(x => `"${x.replace(/"/g, '""')}"`).join(';')).join('\r\n'), 'text/csv');
+  download(`dodo-budget-${vandaag()}.csv`, '\ufeff' + [[T('Date'), T('Type'), T('Category'), T('Description'), T('Amount'), T('Cash')], ...rijen].map(r => r.map(x => `"${x.replace(/"/g, '""')}"`).join(';')).join('\r\n'), 'text/csv');
 }
 function backup() {
   download(`budget-backup-${vandaag()}.json`, JSON.stringify(data, null, 1), 'application/json');
@@ -880,11 +890,11 @@ $('#backupBestand').onchange = async e => {
   if (!b) return;
   let d = null;
   try { d = schoon(JSON.parse(await b.text())); } catch { /* hieronder gemeld */ }
-  if (!d) return fout($('#frmApp'), 'This file is not a backup from this app.');
+  if (!d) return fout($('#frmApp'), T('This file is not a backup from this app.'));
   filter = '';
   $('#dlgApp').close();
   try { localStorage.setItem(BACKUP_SLEUTEL, vandaag()); } catch { /* geen opslag */ }
-  metTerug('Backup restored.', () => { data = d; });
+  metTerug(T('Backup restored.'), () => { data = d; });
 };
 
 /* ---------- Klikken ---------- */
@@ -901,17 +911,17 @@ const acties = {
   cash: () => openSaldo('cash'),
   schuif: () => { const f = $('#frmSchuif'); f.reset(); fout(f, ''); $('#dlgSchuif').showModal(); kiesVeld(f.elements.bedrag); },
   instellingen: () => { $('#dlgApp').close(); openInst(); },
-  'app-instellingen': () => { $('#thema').value = document.documentElement.dataset.thema || ''; fout($('#frmApp'), ''); $('#dlgApp').showModal(); },
+  'app-instellingen': () => { $('#taal').innerHTML = Object.entries(TALEN).map(([t, [n]]) => `<option value="${t}" ${t === TAAL ? 'selected' : ''}>${n}</option>`).join(''); $('#munt').innerHTML = MUNTEN.map(([m, n]) => `<option value="${m}" ${m === data.munt ? 'selected' : ''}>${n} (${muntTeken(m)})</option>`).join(''); $('#thema').value = document.documentElement.dataset.thema || ''; fout($('#frmApp'), ''); $('#dlgApp').showModal(); },
   'vaste-kosten': () => { $('#dlgApp').close(); tekenHerhaal(); $('#dlgVast').showModal(); },
   'nieuw-vast': () => { $('#dlgVast').close(); openUitgave(null); $('#frmUitgave').elements.herhaal.value = 'maand'; },
   'stop-herhaal': b => {
     $('#dlgVast').close();
-    metTerug('This no longer repeats.', () => { data.herhaal = data.herhaal.filter(h => h.id !== b.dataset.id); });
+    metTerug(T('This no longer repeats.'), () => { data.herhaal = data.herhaal.filter(h => h.id !== b.dataset.id); });
   },
   'wis-alles': () => {
-    if (!confirm(uitOpslag('mijn-budget-sessie') ? 'Delete everything, also on your other devices? Save a backup first if you are not sure.' : 'Delete everything on this device? Save a backup first if you are not sure.')) return;
+    if (!confirm(uitOpslag('mijn-budget-sessie') ? T('Delete everything, also on your other devices? Save a backup first if you are not sure.') : T('Delete everything on this device? Save a backup first if you are not sure.'))) return;
     $('#dlgApp').close();
-    metTerug('All data deleted.', () => { data = leegData(); });
+    metTerug(T('All data deleted.'), () => { data = leegData(); });
   },
   scan: () => $('#bestand').click(),
   'nieuwe-uitgave': () => openUitgave(null, filter === '_in' && pagina === 'uitgaven'),
@@ -922,20 +932,20 @@ const acties = {
   'open-persoon': () => openPersoon(data.mensen.find(p => p.id === persoon)),
   persoon: b => glad(() => { persoon = b.dataset.id; teken(); scrollTo(0, 0); }, 'vooruit'),
   'persoon-dicht': () => glad(() => { persoon = null; teken(); }, 'terug'),
-  'alles-klaar': () => metTerug(`Everything with ${naamVan(persoon)} is settled.`, () => data.schulden.forEach(s => { if (s.persoon === persoon) s.klaar = true; })),
+  'alles-klaar': () => metTerug(T`Everything with ${naamVan(persoon)} is settled.`, () => data.schulden.forEach(s => { if (s.persoon === persoon) s.klaar = true; })),
   vink: b => {
     const s = data.schulden.find(x => x.id === b.dataset.id);
-    metTerug(`${naamVan(s.persoon)}: ${s.klaar ? 'open again' : 'settled'}.`, () => {
+    metTerug(s.klaar ? T`${naamVan(s.persoon)}: open again.` : T`${naamVan(s.persoon)}: settled.`, () => {
       s.klaar = !s.klaar;
       if (!s.klaar && s.betaald === s.bedrag) s.betaald = 0;
     });
   },
-  'wis-uitgave': () => { $('#dlgUitgave').close(); metTerug('Transaction deleted.', () => { for (const l of ['uitgaven', 'inkomsten']) data[l] = data[l].filter(x => x.id !== bezigId); }); },
-  'wis-schuld': () => { $('#dlgSchuld').close(); metTerug('Debt deleted.', () => { data.schulden = data.schulden.filter(x => x.id !== bezigId); }); },
+  'wis-uitgave': () => { $('#dlgUitgave').close(); metTerug(T('Transaction deleted.'), () => { for (const l of ['uitgaven', 'inkomsten']) data[l] = data[l].filter(x => x.id !== bezigId); }); },
+  'wis-schuld': () => { $('#dlgSchuld').close(); metTerug(T('Debt deleted.'), () => { data.schulden = data.schulden.filter(x => x.id !== bezigId); }); },
   'wis-persoon': () => {
     const n = naamVan(bezigId), heeft = data.schulden.some(s => s.persoon === bezigId);
     $('#dlgPersoon').close();
-    metTerug(`${n}${heeft ? ' and their debts' : ''} deleted.`, () => {
+    metTerug(heeft ? T`${n} and their debts deleted.` : T`${n} deleted.`, () => {
       data.mensen = data.mensen.filter(p => p.id !== bezigId);
       data.schulden = data.schulden.filter(s => s.persoon !== bezigId);
     });
@@ -963,6 +973,9 @@ function zetThema(t) {
 zetThema(document.documentElement.dataset.thema || '');
 document.addEventListener('change', e => {
   if (e.target.id === 'thema') zetThema(e.target.value);
+  /* Herladen vertaalt alles in één keer, ook de vaste tekst in index.html. */
+  if (e.target.id === 'taal') try { localStorage.setItem('mijn-budget-taal', e.target.value); location.reload(); } catch { fout($('#frmApp'), T('Could not save. Your browser storage is full or blocked.')); }
+  if (e.target.id === 'munt') { data.munt = e.target.value; bewaar(); }
   if (e.target.id === 'filter') { filter = e.target.value; teken(); $('#filter').focus(); }
   if (e.target.matches('[data-persoon]')) {
     const i = e.target.parentElement.querySelector('[data-persoon-naam]');

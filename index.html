@@ -147,7 +147,7 @@ addEventListener('error', e => { const m = document.getElementById('main'); if (
     <label><span id="budgetLabel">Budget per month</span><span class="euro"><input name="budget" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
     <p class="uitleg">Applies from this month on, until you change it.</p>
     <h3>Limit per category</h3>
-    <p class="uitleg">Set a limit in euros or as a percentage of your budget. Leave it empty for no limit.</p>
+    <p class="uitleg">Set a limit as an amount or as a percentage of your budget. Leave it empty for no limit.</p>
     <div id="verdeling"></div>
     <p id="verdeeld" class="uitleg"></p>
     <div class="nieuwecat"><input id="nieuweCat" maxlength="24" placeholder="New category" aria-label="New category"><button type="button" data-action="cat-erbij">Add</button></div>
@@ -166,6 +166,7 @@ addEventListener('error', e => { const m = document.getElementById('main'); if (
     <h3>Account</h3>
     <div class="accountrij"><p class="uitleg" data-sync></p><button type="button" class="knop" id="accountKnop" data-action="account">Account</button></div>
     <h3>Appearance</h3>
+    <label>Language<select id="taal"></select></label>
     <label>Colours<select id="thema">
       <option value="">Same as this device</option>
       <option value="licht">Light</option>
@@ -174,6 +175,8 @@ addEventListener('error', e => { const m = document.getElementById('main'); if (
       <option value="roze">Pink</option>
     </select></label>
     <h3>Budget</h3>
+    <label>Currency<select id="munt"></select></label>
+    <p class="uitleg">This only changes the sign. Your amounts stay the same and are not converted.</p>
     <div class="knoppen links"><button type="button" data-action="instellingen">Budget and categories</button></div>
     <h3>Fixed costs and income</h3>
     <div class="knoppen links"><button type="button" data-action="vaste-kosten">Every month and year</button></div>
@@ -248,6 +251,7 @@ addEventListener('error', e => { const m = document.getElementById('main'); if (
   </form>
 </dialog>
 
+<script src="talen.js"></script>
 <script src="herkenning.js"></script>
 <script src="app.js"></script>
 <script src="sync.js"></script>

@@ -216,8 +216,8 @@ input:not([type=radio], [type=checkbox]), select {
   background: var(--vlak); font-size: 16px; font-weight: 400;
 }
 .euro { position: relative; display: block; }
-.euro::before { content: "€"; position: absolute; left: 12px; top: 0; line-height: 46px; color: var(--inkt2); font-weight: 400; }
-.euro input { padding-left: 30px; }
+.euro::before { content: var(--munt, "€"); position: absolute; left: 12px; top: 0; line-height: 46px; color: var(--inkt2); font-weight: 400; }
+.euro input { padding-left: calc(21px + var(--munt-lengte, 1) * 9px); }
 .twee { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .uitleg { color: var(--inkt2); font-size: .9rem; }
 .fout { color: var(--fout); font-size: .92rem; }

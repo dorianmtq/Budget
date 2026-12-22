@@ -112,7 +112,7 @@ function voegMap(b = {}, l = {}, r = {}) {
 }
 function samenvoegen(b, l, r) {
   b ||= leegData();
-  const d = { versie: leegData().versie, cash: kies(b.cash ?? 0, l.cash, r.cash), bank: kies(b.bank ?? null, l.bank, r.bank), spaar: kies(b.spaar ?? 0, l.spaar, r.spaar) };
+  const d = { versie: leegData().versie, munt: kies(b.munt ?? 'EUR', l.munt, r.munt), cash: kies(b.cash ?? 0, l.cash, r.cash), bank: kies(b.bank ?? null, l.bank, r.bank), spaar: kies(b.spaar ?? 0, l.spaar, r.spaar) };
   for (const k of ['budgets', 'delen', 'vast']) d[k] = voegMap(b[k], l[k], r[k]);
   for (const k of ['cats', 'uitgaven', 'inkomsten', 'mensen', 'schulden', 'herhaal']) d[k] = voegLijst(b[k], l[k], r[k]);
   /* Ook hier wint een wijziging van verwijderen: een schuld houdt haar persoon. */
@@ -202,35 +202,35 @@ async function logUit() {
 
 /* ---------- Scherm ---------- */
 function syncTekst() {
-  if (!klaarVoorCloud()) return 'Accounts are not set up yet.';
-  if (!sessie) return 'Not logged in. Your data is only on this device.';
+  if (!klaarVoorCloud()) return T('Accounts are not set up yet.');
+  if (!sessie) return T('Not logged in. Your data is only on this device.');
   return {
-    wacht: 'Syncing soon…', bezig: 'Syncing…',
-    ok: `Synced${laatsteSync ? ' at ' + new Date(laatsteSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''}.`,
-    offline: 'Offline. Your changes are saved here and will sync when you are online.',
-    opnieuw: 'Please log out and log in again to keep syncing.',
-    verouderd: 'This app is out of date. Close it fully and open it again to keep syncing.',
-    regels: 'Sync is blocked. Check the Firestore rules in Firebase.',
-    fout: 'Could not sync right now. It will try again.',
+    wacht: T('Syncing soon…'), bezig: T('Syncing…'),
+    ok: laatsteSync ? T`Synced at ${new Date(laatsteSync).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}.` : T('Synced.'),
+    offline: T('Offline. Your changes are saved here and will sync when you are online.'),
+    opnieuw: T('Please log out and log in again to keep syncing.'),
+    verouderd: T('This app is out of date. Close it fully and open it again to keep syncing.'),
+    regels: T('Sync is blocked. Check the Firestore rules in Firebase.'),
+    fout: T('Could not sync right now. It will try again.'),
   }[syncStatus] || '';
 }
 function toonSync() {
   for (const el of document.querySelectorAll('[data-sync]')) el.textContent = syncTekst();
   const k = $('#accountKnop');
-  if (k) k.textContent = sessie ? 'Account' : 'Log in or create account';
+  if (k) k.textContent = sessie ? T('Account') : T('Log in or create account');
   /* Deze twee lossen zichzelf niet op, dus toon het ook buiten de instellingen. */
   $('.top [data-action=app-instellingen]').classList.toggle('let-op', !!sessie && ['opnieuw', 'regels', 'verouderd'].includes(syncStatus));
 }
 
 const FOUTEN = {
-  EMAIL_EXISTS: 'There is already an account with this email. Log in instead.',
-  EMAIL_NOT_FOUND: 'Wrong email or password.', INVALID_PASSWORD: 'Wrong email or password.', INVALID_LOGIN_CREDENTIALS: 'Wrong email or password.',
-  INVALID_EMAIL: 'This email address is not valid.', MISSING_EMAIL: 'Enter your email address.', MISSING_PASSWORD: 'Enter a password.',
-  WEAK_PASSWORD: 'Choose a password of at least 6 characters.', TOO_MANY_ATTEMPTS_TRY_LATER: 'Too many tries. Wait a few minutes and try again.',
-  USER_DISABLED: 'This account has been switched off.', OPERATION_NOT_ALLOWED: 'Email login is not switched on in Firebase yet.',
-  NETWORK: 'No internet connection. Try again when you are online.',
+  EMAIL_EXISTS: T('There is already an account with this email. Log in instead.'),
+  EMAIL_NOT_FOUND: T('Wrong email or password.'), INVALID_PASSWORD: T('Wrong email or password.'), INVALID_LOGIN_CREDENTIALS: T('Wrong email or password.'),
+  INVALID_EMAIL: T('This email address is not valid.'), MISSING_EMAIL: T('Enter your email address.'), MISSING_PASSWORD: T('Enter a password.'),
+  WEAK_PASSWORD: T('Choose a password of at least 6 characters.'), TOO_MANY_ATTEMPTS_TRY_LATER: T('Too many tries. Wait a few minutes and try again.'),
+  USER_DISABLED: T('This account has been switched off.'), OPERATION_NOT_ALLOWED: T('Email login is not switched on in Firebase yet.'),
+  NETWORK: T('No internet connection. Try again when you are online.'),
 };
-const foutTekst = e => FOUTEN[e.code] || `Something went wrong (${e.code}). Try again.`;
+const foutTekst = e => FOUTEN[e.code] || T`Something went wrong (${e.code}). Try again.`;
 
 function openAccount() {
   const f = $('#frmAccount');
@@ -247,11 +247,11 @@ function tekenAccount() {
   for (const el of $('#accountUit').querySelectorAll('input')) el.disabled = ingelogd;
   if (ingelogd) $('#accountEmail').textContent = sessie.email;
   f.elements.wachtwoord.autocomplete = nieuw ? 'new-password' : 'current-password';
-  $('#accountHoofd').textContent = nieuw ? 'Create account' : 'Log in';
+  $('#accountHoofd').textContent = nieuw ? T('Create account') : T('Log in');
   $('#accountHoofd').hidden = ingelogd;
   $('#accountUitleg').textContent = nieuw
-    ? 'Your account keeps your budget the same on your phone and PC. Anything already on this device is added to it.'
-    : 'Log in with the same email and password on each device. Anything already on this device is added to your account.';
+    ? T('Your account keeps your budget the same on your phone and PC. Anything already on this device is added to it.')
+    : T('Log in with the same email and password on each device. Anything already on this device is added to your account.');
   $('#vergeten').hidden = nieuw;
   $('#wachtwoordInfo').textContent = '';
   toonSync();
@@ -261,15 +261,15 @@ $('#frmAccount').onsubmit = async e => {
   e.preventDefault();
   const f = e.target;
   if (sessie) return;
-  if (!klaarVoorCloud()) return fout(f, 'Accounts are not set up yet.');
+  if (!klaarVoorCloud()) return fout(f, T('Accounts are not set up yet.'));
   const email = f.elements.email.value.trim(), ww = f.elements.wachtwoord.value, k = $('#accountHoofd');
-  if (!email) return fout(f, 'Enter your email address.');
-  if (ww.length < 6) return fout(f, 'Your password needs at least 6 characters.');
+  if (!email) return fout(f, T('Enter your email address.'));
+  if (ww.length < 6) return fout(f, T('Your password needs at least 6 characters.'));
   k.disabled = true; fout(f, '');
   try {
     await meldAan(f.elements.soort.value, email, ww);
     for (const d of document.querySelectorAll('dialog[open]')) d.close();
-    toast(syncStatus !== 'ok' ? 'Logged in. ' + syncTekst() : f.elements.soort.value === 'nieuw' ? 'Account created. Log in with it on your other devices.' : 'Logged in. Your data is synced.');
+    toast(syncStatus !== 'ok' ? T('Logged in.') + ' ' + syncTekst() : f.elements.soort.value === 'nieuw' ? T('Account created. Log in with it on your other devices.') : T('Logged in. Your data is synced.'));
   } catch (err) { fout(f, foutTekst(err)); }
   finally { k.disabled = false; }
 };
@@ -278,17 +278,17 @@ Object.assign(acties, {
   'sync-nu': () => sync(),
   vergeten: async () => {
     const f = $('#frmAccount'), email = f.elements.email.value.trim();
-    if (!email) return fout(f, 'Enter your email address first, then tap "Forgot password?" again.');
-    try { await wachtwoordVergeten(email); fout(f, ''); $('#accountUitleg').textContent = 'If this email has an account, you will get an email to choose a new password.'; }
+    if (!email) return fout(f, T('Enter your email address first, then tap “Forgot password?” again.'));
+    try { await wachtwoordVergeten(email); fout(f, ''); $('#accountUitleg').textContent = T('If this email has an account, you will get an email to choose a new password.'); }
     catch (err) { fout(f, foutTekst(err)); }
   },
   wachtwoord: async () => {
-    try { await wachtwoordVergeten(sessie.email); $('#wachtwoordInfo').textContent = 'You will get an email to choose a new password. After that, log in again on all your devices.'; }
+    try { await wachtwoordVergeten(sessie.email); $('#wachtwoordInfo').textContent = T('You will get an email to choose a new password. After that, log in again on all your devices.'); }
     catch (err) { fout($('#frmAccount'), foutTekst(err)); }
   },
   uitloggen: async () => {
     for (const d of document.querySelectorAll('dialog[open]')) d.close();
-    toast(await logUit() ? 'Logged out. Your data is safe in your account.' : 'Logged out. Your last changes are not online yet, so your data stays on this device.');
+    toast(await logUit() ? T('Logged out. Your data is safe in your account.') : T('Logged out. Your last changes are not online yet, so your data stays on this device.'));
   },
   'account-later': () => { localStorage.setItem('mijn-budget-geen-account', '1'); teken(); },
 });
@@ -298,9 +298,9 @@ const tekenZonderAccount = teken;
 teken = function () {
   tekenZonderAccount();
   if (!sessie && klaarVoorCloud() && pagina === 'overzicht' && !uitOpslag('mijn-budget-geen-account')) {
-    $('#main').insertAdjacentHTML('beforeend', `<section class="kaart uitnodiging"><h2>Same budget on your phone and PC</h2>
-      <p class="uitleg">Create a free account and log in on each device. Everything stays in sync.</p>
-      <div class="knoppen links"><button class="knop hoofd" data-action="account">Create account or log in</button><button class="knop" data-action="account-later">Not now</button></div></section>`);
+    $('#main').insertAdjacentHTML('beforeend', `<section class="kaart uitnodiging"><h2>${T('Same budget on your phone and PC')}</h2>
+      <p class="uitleg">${T('Create a free account and log in on each device. Everything stays in sync.')}</p>
+      <div class="knoppen links"><button class="knop hoofd" data-action="account">${T('Create account or log in')}</button><button class="knop" data-action="account-later">${T('Not now')}</button></div></section>`);
   }
   toonSync();
 };
