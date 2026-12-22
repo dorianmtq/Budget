@@ -1,15 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#0d5a4c"/>
-  <!-- staart -->
-  <g fill="#7fd3bf"><circle cx="396" cy="238" r="27"/><circle cx="420" cy="272" r="24"/><circle cx="374" cy="212" r="21"/></g>
-  <!-- poten -->
-  <g fill="none" stroke="#f2a600" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"><path d="M262 376v50h-32M320 376v50h-32"/></g>
-  <!-- lijf, nek en kop -->
-  <path fill="#fff" d="M224 88c44 0 73 31 73 70 0 26-9 40-4 54 7 18 38 10 69 22 34 13 52 43 49 75-5 53-58 88-126 88-70 0-119-36-119-91 0-54 38-72 32-105-4-20-34-22-39-52-5-34 27-61 65-61z"/>
-  <!-- vleugel -->
-  <path fill="#7fd3bf" d="M270 288c32-20 82-15 102 12-12 36-46 52-78 43-23-7-33-30-24-55z"/>
+  <defs>
+    <linearGradient id="z" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#14171f"/><stop offset="1" stop-color="#050609"/></linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#6aa8ff"/><stop offset="1" stop-color="#1b4fd6"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#z)"/>
+  <!-- kop en hals -->
+  <path fill="url(#b)" fill-rule="evenodd" d="M286 112c62 0 106 45 106 104 0 44-18 68-18 104 0 34 14 58 30 82H226c18-30 30-56 26-88-2-16-10-28-18-38 24-16 36-40 34-72-2-34-18-60-44-76 16-10 38-16 62-16zM318 186a17 17 0 1 0 0 34 17 17 0 0 0 0-34z"/>
   <!-- snavel met haak -->
-  <path fill="#f2a600" d="M192 122c-46-4-91 16-101 53-6 23 1 45 17 55 7-15 15-23 29-28 28-8 53-14 62-33 7-16 5-36-7-47z"/>
-  <path fill="none" stroke="#0d5a4c" stroke-width="7" stroke-linecap="round" d="M126 182c24-2 42-8 56-19"/>
-  <circle cx="231" cy="138" r="13" fill="#0d5a4c"/>
+  <path fill="#f4f7ff" d="M202 140c28 12 46 34 48 64 2 32-16 54-46 64-36 12-66 20-80 54-22-20-34-52-28-88 10-56 56-92 106-94z"/>
 </svg>
