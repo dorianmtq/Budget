@@ -15,7 +15,8 @@ const STANDAARD_CATS = [
 /* bank = { bedrag, op }: beginbedrag, met alles vanaf dag 'op' erbij, zie bankNu(). null = nog niet ingevuld. spaar = saldo van de spaarrekening. */
 /* cash = beginbedrag; wat je nu hebt is dat plus alle cashtransacties, zie cashNu(). herhaal = elke maand opnieuw (met jaar: true elk jaar), tot = laatste maand die al gemaakt is. */
 /* delen = grens in procent van het budget, vast = grens in centen. Een soort heeft er hoogstens een van de twee. */
-const leegData = () => ({ versie: 2, cash: 0, bank: null, spaar: 0, budgets: {}, delen: {}, vast: {}, cats: structuredClone(STANDAARD_CATS), uitgaven: [], inkomsten: [], mensen: [], schulden: [], herhaal: [] });
+/* Verhoog versie bij elk nieuw veld: een toestel met een oudere app stopt dan met synchroniseren in plaats van het te wissen. */
+const leegData = () => ({ versie: 3, cash: 0, bank: null, spaar: 0, budgets: {}, delen: {}, vast: {}, cats: structuredClone(STANDAARD_CATS), uitgaven: [], inkomsten: [], mensen: [], schulden: [], herhaal: [] });
 
 const isDatum = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isCent = n => Number.isSafeInteger(n) && n >= 0;

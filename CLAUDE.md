@@ -16,7 +16,7 @@ Budget-app zonder build-stap: gewone HTML, CSS en JavaScript. GitHub Pages zet `
 
 ## Niet breken
 
-- Gegevens staan in `localStorage` onder `mijn-budget-v1`. Verander het formaat alleen via `schoon()`, dat ook oude back-ups omzet.
+- Gegevens staan in `localStorage` onder `mijn-budget-v1`. Verander het formaat alleen via `schoon()`, dat ook oude back-ups omzet. Verhoog bij een nieuw veld `versie` in `leegData()`, anders wist een toestel met een oudere app dat veld bij het synchroniseren.
 - Bedragen zijn hele centen, nooit kommagetallen.
 - Een wijziging gaat via `bewaar()` of `metTerug()` (met Undo), anders wordt ze niet gesynchroniseerd.
 - Alles wat een gebruiker typt gaat door `esc()` voor het in HTML komt.

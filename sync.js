@@ -59,10 +59,23 @@ const wachtwoordVergeten = email => vraag(`${AUTH}sendOobCode?key=${CLOUD.apiKey
 
 /* ---------- Firestore ---------- */
 const docUrl = () => `https://firestore.googleapis.com/v1/projects/${CLOUD.projectId}/databases/(default)/documents/budgets/${sessie.uid}`;
+/* Een toestel met een oudere app laat velden weg die het niet kent. Dat is geen wissen: neem ze over van wat hier het laatst online stond. */
+function vulAan(r) {
+  const nu = leegData(), basis = leesJson(BASIS);
+  if (r?.versie > nu.versie) throw new CloudFout('VEROUDERD');
+  if (!r || !basis || r.versie === nu.versie) return r;
+  const uit = { ...r };
+  for (const k of Object.keys(nu)) {
+    if (!(k in r)) uit[k] = basis[k];
+    else if (Array.isArray(r[k]) && Array.isArray(basis[k])) uit[k] = r[k].map(x => ({ ...basis[k].find(y => y.id === x.id), ...x }));
+  }
+  return uit;
+}
 async function haalOnline() {
   try {
     const j = await vraag(docUrl(), { headers: { Authorization: 'Bearer ' + await token() } });
-    return { d: schoon(JSON.parse(j.fields?.data?.stringValue || 'null')), tijd: j.updateTime };
+    const r = JSON.parse(j.fields?.data?.stringValue || 'null');
+    return { d: schoon(vulAan(r)), tijd: j.updateTime, oud: r?.versie !== leegData().versie };
   } catch (e) {
     if (e.status === 'NOT_FOUND' || e.status === 404) return { d: null, tijd: null };
     throw e;
@@ -99,7 +112,7 @@ function voegMap(b = {}, l = {}, r = {}) {
 }
 function samenvoegen(b, l, r) {
   b ||= leegData();
-  const d = { versie: l.versie, cash: kies(b.cash ?? 0, l.cash, r.cash), bank: kies(b.bank ?? null, l.bank, r.bank), spaar: kies(b.spaar ?? 0, l.spaar, r.spaar) };
+  const d = { versie: leegData().versie, cash: kies(b.cash ?? 0, l.cash, r.cash), bank: kies(b.bank ?? null, l.bank, r.bank), spaar: kies(b.spaar ?? 0, l.spaar, r.spaar) };
   for (const k of ['budgets', 'delen', 'vast']) d[k] = voegMap(b[k], l[k], r[k]);
   for (const k of ['cats', 'uitgaven', 'inkomsten', 'mensen', 'schulden', 'herhaal']) d[k] = voegLijst(b[k], l[k], r[k]);
   /* Ook hier wint een wijziging van verwijderen: een schuld houdt haar persoon. */
@@ -123,7 +136,7 @@ async function sync() {
         const online = await haalOnline(), basis = leesJson(BASIS);
         const voor = JSON.stringify(data);
         const nieuw = online.d ? samenvoegen(basis, data, online.d) : data;
-        if (!zelfde(nieuw, online.d)) {
+        if (online.oud || !zelfde(nieuw, online.d)) {
           try { await zetOnline(nieuw, online.tijd); }
           catch (e) { if (['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'NOT_FOUND', 409].includes(e.status) && poging < 4) continue; throw e; }
         }
@@ -140,11 +153,17 @@ async function sync() {
         break;
       }
       syncStatus = 'ok'; laatsteSync = Date.now();
+      sessionStorage.removeItem('herladen');
     } catch (e) {
       console.warn('Sync', e);
       const is = (...l) => l.includes(e.code) || l.includes(e.status);
       if (is('TOKEN_EXPIRED', 'USER_DISABLED', 'USER_NOT_FOUND', 'INVALID_REFRESH_TOKEN', 'UNAUTHENTICATED', 401)) syncStatus = 'opnieuw';
       else if (is('PERMISSION_DENIED', 403)) syncStatus = 'regels';
+      else if (is('VEROUDERD')) {
+        syncStatus = 'verouderd';
+        /* Eén keer herladen haalt de nieuwste app op. */
+        if (!document.querySelector('dialog[open]') && !sessionStorage.getItem('herladen')) { sessionStorage.setItem('herladen', '1'); location.reload(); }
+      }
       else syncStatus = e.code === 'NETWORK' || !navigator.onLine ? 'offline' : 'fout';
     } finally {
       bezig = null; toonSync();
@@ -190,6 +209,7 @@ function syncTekst() {
     ok: `Synced${laatsteSync ? ' at ' + new Date(laatsteSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''}.`,
     offline: 'Offline. Your changes are saved here and will sync when you are online.',
     opnieuw: 'Please log out and log in again to keep syncing.',
+    verouderd: 'This app is out of date. Close it fully and open it again to keep syncing.',
     regels: 'Sync is blocked. Check the Firestore rules in Firebase.',
     fout: 'Could not sync right now. It will try again.',
   }[syncStatus] || '';
@@ -199,7 +219,7 @@ function toonSync() {
   const k = $('#accountKnop');
   if (k) k.textContent = sessie ? 'Account' : 'Log in or create account';
   /* Deze twee lossen zichzelf niet op, dus toon het ook buiten de instellingen. */
-  $('.top [data-action=app-instellingen]').classList.toggle('let-op', !!sessie && ['opnieuw', 'regels'].includes(syncStatus));
+  $('.top [data-action=app-instellingen]').classList.toggle('let-op', !!sessie && ['opnieuw', 'regels', 'verouderd'].includes(syncStatus));
 }
 
 const FOUTEN = {

@@ -589,3 +589,40 @@ test('balk: een ander scherm staat er meteen na het tikken', async () => {
   const p = await toestel({ opties: { reducedMotion: 'no-preference' } });
   assert.equal(await p.evaluate(() => { $('.nav [data-page=schulden]').click(); return $('h1').textContent + $('.nav [aria-current]').textContent; }), 'DebtsDebts');
 });
+/* Een toestel waar de app nog openstaat in een versie die saldo's en jaarlijkse kosten niet kent. */
+const oudToestel = p => p.addInitScript(() => {
+  Object.defineProperty(window, 'schoonOud', { value: d => { if (d) { delete d.bank; delete d.spaar; d.versie = 2; for (const h of d.herhaal) delete h.jaar; } return d; } });
+});
+const maakOud = p => p.evaluate(() => { const s = schoon; schoon = r => schoonOud(s(r)); data = schoon(data); });
+test('saldo: blijft staan als de app twee weken dicht was', async () => {
+  for (const account of [false, true]) {
+    const p = await toestel({ voor: op('2026-12-21T12:00:00') });
+    if (account) await login(p);
+    await zetSaldo(p, 'bank', '500'); await zetSaldo(p, 'spaar', '80');
+    if (account) await nuSync(p);
+    await ga(p, '2027-01-04T12:00:00');
+    if (account) await nuSync(p);
+    assert.deepEqual([await saldo(p, 'bank'), await saldo(p, 'spaar')], ['€500.00', '€80.00']);
+  }
+});
+test('saldo: een toestel met een oude versie wist saldo en jaarlijkse kosten niet', async () => {
+  const nieuw = await toestel({ data: { ...gegevens(uitgave('h', 'Huur')), herhaal: [{ ...huur, jaar: true }] } }), oud = await toestel({ voor: oudToestel });
+  await login(nieuw); await zetSaldo(nieuw, 'bank', '500'); await zetSaldo(nieuw, 'spaar', '80'); await nuSync(nieuw);
+  await maakOud(oud); await login(oud);
+  await oud.evaluate(() => { data.uitgaven.push({ id: 'oud', naam: 'Brood', bedrag: 300, datum: '2026-12-01', cat: 'eten' }); bewaar(); return sync(); });
+  await nieuw.reload(); await nuSync(nieuw);
+  assert.deepEqual([await saldo(nieuw, 'bank'), await saldo(nieuw, 'spaar'), await nieuw.evaluate(() => data.herhaal[0].jaar)], ['€500.00', '€80.00', true]);
+  assert.deepEqual((await namen(nieuw)).sort(), ['Brood', 'Huur']);
+  assert.equal(JSON.parse(cloud.doc).spaar, 8000);
+});
+test('saldo: een verouderde app overschrijft geen gegevens van een nieuwere', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
+  await login(p);
+  const nieuwer = JSON.stringify({ ...JSON.parse(cloud.doc), versie: 99, later: 1 });
+  cloud.doc = nieuwer; cloud.versie++;
+  await p.evaluate(() => { data.uitgaven.push({ id: 'b', naam: 'Brood', bedrag: 300, datum: '2026-12-01', cat: 'eten' }); bewaar(); });
+  await Promise.all([p.waitForEvent('load'), p.evaluate(() => { sync(); })]);   /* herlaadt één keer om bij te werken */
+  await p.waitForFunction(() => syncStatus === 'verouderd');
+  assert.equal(cloud.doc, nieuwer);
+  assert.deepEqual((await namen(p)).sort(), ['Brood', 'Pizza']);
+});
