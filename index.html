@@ -50,7 +50,7 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
     <label id="catVeld">Category<select name="cat"></select></label>
     <label>Date<input name="datum" type="date"></label>
     <label class="aanvink"><input type="checkbox" name="cash"><span id="cashLabel">Paid in cash</span></label>
-    <label class="aanvink"><input type="checkbox" name="herhaal"><span>Repeat every month<small>Added by itself. Changes here also count for the coming months.</small></span></label>
+    <label>Repeat<select name="herhaal"><option value="">Never</option><option value="maand">Every month</option><option value="jaar">Every year</option></select></label>
     <p class="fout" role="alert"></p>
     <div class="knoppen">
       <button type="button" class="weg" data-action="wis-uitgave">Delete</button>
@@ -102,13 +102,39 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
 <!-- Cash -->
 <dialog id="dlgCash" aria-labelledby="titelCash">
   <form id="frmCash" novalidate>
-    <h2 id="titelCash">Cash</h2>
-    <label>How much cash do you have now?<span class="euro"><input name="cash" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
+    <h2 id="titelCash"><span>Cash</span></h2>
+    <label>How much is there now?<span class="euro"><input name="cash" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
+    <p class="uitleg" id="uitlegCash"></p>
     <p class="fout" role="alert"></p>
     <div class="knoppen">
       <button type="button" data-action="sluit">Cancel</button>
       <button class="hoofd">Save</button>
     </div>
+  </form>
+</dialog>
+
+<!-- Geld verplaatsen -->
+<dialog id="dlgSchuif" aria-labelledby="titelSchuif">
+  <form id="frmSchuif" novalidate>
+    <h2 id="titelSchuif">Move money</h2>
+    <label>Amount<span class="euro"><input name="bedrag" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
+    <label>From<select name="van"><option value="bank" selected>Personal account</option><option value="spaar">Savings account</option><option value="cash">Cash</option></select></label>
+    <label>To<select name="naar"><option value="bank">Personal account</option><option value="spaar" selected>Savings account</option><option value="cash">Cash</option></select></label>
+    <p class="uitleg">Saving money or taking cash out is not spending, so your budget stays the same.</p>
+    <p class="fout" role="alert"></p>
+    <div class="knoppen">
+      <button type="button" data-action="sluit">Cancel</button>
+      <button class="hoofd">Move</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Vaste kosten -->
+<dialog id="dlgVast" aria-labelledby="titelVast">
+  <form method="dialog">
+    <h2 id="titelVast">Every month and year</h2>
+    <div id="herhaalLijst"></div>
+    <div class="knoppen"><button type="button" class="hoofd" data-action="nieuw-vast">Add fixed cost or income</button></div>
   </form>
 </dialog>
 
@@ -147,8 +173,8 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
     </select></label>
     <h3>Budget</h3>
     <div class="knoppen links"><button type="button" data-action="instellingen">Budget and categories</button></div>
-    <h3>Every month</h3>
-    <div id="herhaalLijst"></div>
+    <h3>Fixed costs and income</h3>
+    <div class="knoppen links"><button type="button" data-action="vaste-kosten">Every month and year</button></div>
     <h3>Your data</h3>
     <p class="uitleg">Save a backup now and then, or use one to move everything to another device. With an account, your devices stay the same by themselves.</p>
     <div class="knoppen links">

@@ -412,7 +412,7 @@ test('boek: een herhaalde uitgave komt elke maand vanzelf, ook op de 31ste', asy
   const p = await toestel({ voor: op('2026-12-31T12:00:00') });
   await p.click('[data-action=nieuwe-uitgave]');
   await p.fill('#frmUitgave [name=bedrag]', '450'); await p.fill('#frmUitgave [name=naam]', 'Huur');
-  await p.check('[name=herhaal]'); await p.click('#frmUitgave .hoofd');
+  await p.selectOption('[name=herhaal]', 'maand'); await p.click('#frmUitgave .hoofd');
   await ga(p, '2027-02-27T12:00:00');
   assert.deepEqual(await p.evaluate(() => data.uitgaven.map(u => u.datum)), ['2026-12-31', '2027-01-31']);
   await ga(p, '2027-03-01T12:00:00');
@@ -420,11 +420,11 @@ test('boek: een herhaalde uitgave komt elke maand vanzelf, ook op de 31ste', asy
   await p.reload();
   assert.equal(await p.evaluate(() => data.uitgaven.length), 3);
   await p.evaluate(() => openUitgave(data.uitgaven[2]));
-  assert.equal(await p.isChecked('[name=herhaal]'), true);
+  assert.equal(await p.inputValue('[name=herhaal]'), 'maand');
   await p.click('#frmUitgave .hoofd');
   assert.equal(await p.evaluate(() => data.herhaal[0].dag), 31);
   await p.evaluate(() => openUitgave(data.uitgaven[2]));
-  await p.uncheck('[name=herhaal]'); await p.click('#frmUitgave .hoofd');
+  await p.selectOption('[name=herhaal]', ''); await p.click('#frmUitgave .hoofd');
   await ga(p, '2027-05-01T12:00:00');
   assert.equal(await p.evaluate(() => data.uitgaven.length), 3);
 });
@@ -480,7 +480,7 @@ test('boek: export voor Excel', async () => {
 test('instellingen: een herhaling stoppen, en terugdraaien', async () => {
   const p = await toestel({ voor: op('2026-12-31T12:00:00'), data: { ...gegevens(uitgave('h', 'Huur')), herhaal: [huur] } });
   await p.click('[aria-label=Settings]');
-  await p.click('[aria-label="Stop Huur"]');
+  await p.click('#dlgApp [data-action=vaste-kosten]'); await p.click('[aria-label="Stop Huur"]');
   assert.deepEqual(await p.evaluate(() => [data.herhaal.length, data.uitgaven.length]), [0, 1]);
   await p.click('#toast button');
   assert.equal(await p.evaluate(() => data.herhaal.length), 1);
@@ -503,4 +503,78 @@ test('instellingen: wachtwoord wijzigen als je ingelogd bent', async () => {
   await p.click('[aria-label=Settings]'); await p.click('#accountKnop');
   await p.click('text=Change password');
   await p.locator('#dlgAccount >> text=email to choose a new password').waitFor();
+});
+test('vast: een jaarlijkse kost komt elk jaar vanzelf en telt per maand mee', async () => {
+  const p = await toestel({ voor: op('2026-12-21T12:00:00') });
+  await p.click('[data-action=vaste-kosten]'); await p.click('text=Add fixed cost');
+  assert.equal(await p.inputValue('[name=herhaal]'), 'maand');
+  await p.fill('#frmUitgave [name=bedrag]', '120'); await p.fill('#frmUitgave [name=naam]', 'Verzekering');
+  await p.selectOption('[name=herhaal]', 'jaar'); await p.click('#frmUitgave .hoofd');
+  assert.equal(await p.textContent('[data-action=vaste-kosten] b'), '€10.00');
+  await p.click('[data-action=vaste-kosten]');
+  assert.match(await p.textContent('#herhaalLijst'), /Every year.*21 December 2027/s);
+  const datums = () => p.evaluate(() => data.uitgaven.map(u => u.datum));
+  await ga(p, '2027-12-20T12:00:00');
+  assert.deepEqual(await datums(), ['2026-12-21']);
+  await ga(p, '2028-12-22T12:00:00');
+  assert.deepEqual(await datums(), ['2026-12-21', '2027-12-21', '2028-12-21']);
+});
+test('vast: wat deze maand al in de lijst staat komt er niet nog eens bij', async () => {
+  const p = await toestel({ voor: op('2026-12-21T12:00:00'), data: gegevens(uitgave('a', 'Huur appartement', 45000)) });
+  await p.click('[data-action=vaste-kosten]'); await p.click('text=Add fixed cost');
+  await p.fill('#frmUitgave [name=bedrag]', '450'); await p.fill('#frmUitgave [name=naam]', 'Huur');
+  await p.fill('#frmUitgave [name=datum]', '2026-12-01'); await p.click('#frmUitgave .hoofd');
+  assert.deepEqual(await p.evaluate(() => [data.uitgaven.length, data.herhaal.length]), [1, 1]);
+});
+test('vast: van maand naar jaar wisselen, en openen vanuit de lijst', async () => {
+  const p = await toestel({ voor: op('2026-12-21T12:00:00'), data: { ...gegevens(uitgave('h', 'Huur', 45000)), herhaal: [{ ...huur, dag: 5 }] } });
+  await p.click('[data-action=vaste-kosten]'); await p.click('#herhaalLijst .rij');
+  await p.selectOption('[name=herhaal]', 'jaar'); await p.click('#frmUitgave .hoofd');
+  await ga(p, '2027-11-30T12:00:00');
+  assert.equal(await p.evaluate(() => data.uitgaven.length), 1);
+});
+const saldo = (p, r) => p.textContent(`[data-action=${r}] b`);
+const zetSaldo = async (p, r, t) => { await p.click(`[data-action=${r}]`); await p.fill('#frmCash [name=cash]', t); await p.click('#frmCash .hoofd'); };
+test('rekening: het saldo volgt nieuwe transacties, niet wat er al was of nog moet komen', async () => {
+  const p = await toestel({ voor: op('2026-12-21T12:00:00'), data: gegevens(uitgave('a', 'Pizza', 1000), uitgave('b', 'Brood', 300, '2026-12-21')) });
+  assert.equal(await saldo(p, 'bank'), 'Set balance');
+  await zetSaldo(p, 'bank', '500');
+  assert.equal(await saldo(p, 'bank'), '€500.00');
+  await p.evaluate(() => {
+    const u = (id, bedrag, datum, meer) => ({ id, bedrag, datum, naam: id, cat: 'eten', ...meer });
+    data.uitgaven.push(u('nu', 2000, '2026-12-21'), u('oud', 9900, '2026-12-10'), u('later', 700, '2026-12-28'), u('cash', 100, '2026-12-21', { cash: true }));
+    data.inkomsten.push({ id: 'i', naam: 'Loon', bedrag: 5000, datum: '2026-12-21' });
+    bewaar();
+  });
+  assert.equal(await saldo(p, 'bank'), '€530.00');
+  await ga(p, '2026-12-28T12:00:00');
+  assert.equal(await saldo(p, 'bank'), '€523.00');
+  await zetSaldo(p, 'bank', '-20');
+  await p.reload();
+  assert.equal(await saldo(p, 'bank'), '−€20.00');
+});
+test('rekening: sparen verplaatst geld en is geen uitgave', async () => {
+  const p = await toestel({ data: { ...gegevens(), cash: 1000 } });
+  await zetSaldo(p, 'bank', '500'); await zetSaldo(p, 'spaar', '1000');
+  assert.equal(await p.textContent('#samen'), '€1,510.00');
+  const schuif = async (van, naar, t) => { await p.click('text=Move money'); await p.selectOption('[name=van]', van); await p.selectOption('[name=naar]', naar); await p.fill('#frmSchuif [name=bedrag]', t); await p.click('#frmSchuif .hoofd'); };
+  await schuif('bank', 'spaar', '100');
+  assert.deepEqual([await saldo(p, 'bank'), await saldo(p, 'spaar'), await p.textContent('#samen')], ['€400.00', '€1,100.00', '€1,510.00']);
+  assert.equal(await p.evaluate(() => data.uitgaven.length), 0);
+  await p.click('#toast button');
+  assert.deepEqual([await saldo(p, 'bank'), await saldo(p, 'spaar')], ['€500.00', '€1,000.00']);
+  await schuif('bank', 'cash', '50');
+  assert.deepEqual([await saldo(p, 'bank'), await saldo(p, 'cash')], ['€450.00', '€60.00']);
+  await schuif('spaar', 'bank', '5000');
+  assert.match(await p.textContent('#frmSchuif .fout'), /only/);
+  await p.selectOption('[name=naar]', 'spaar'); await p.click('#frmSchuif .hoofd');
+  assert.match(await p.textContent('#frmSchuif .fout'), /two different/);
+  assert.equal(await p.evaluate(() => data.spaar), 100000);
+});
+test('rekening: saldo komt mee naar een ander toestel', async () => {
+  const een = await toestel(), twee = await toestel();
+  await login(een); await login(twee);
+  await zetSaldo(een, 'bank', '500'); await zetSaldo(een, 'spaar', '80');
+  await nuSync(een); await nuSync(twee);
+  assert.deepEqual([await saldo(twee, 'bank'), await saldo(twee, 'spaar')], ['€500.00', '€80.00']);
 });

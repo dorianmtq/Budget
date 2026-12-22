@@ -99,7 +99,7 @@ function voegMap(b = {}, l = {}, r = {}) {
 }
 function samenvoegen(b, l, r) {
   b ||= leegData();
-  const d = { versie: l.versie, cash: kies(b.cash ?? 0, l.cash, r.cash) };
+  const d = { versie: l.versie, cash: kies(b.cash ?? 0, l.cash, r.cash), bank: kies(b.bank ?? null, l.bank, r.bank), spaar: kies(b.spaar ?? 0, l.spaar, r.spaar) };
   for (const k of ['budgets', 'delen', 'vast']) d[k] = voegMap(b[k], l[k], r[k]);
   for (const k of ['cats', 'uitgaven', 'inkomsten', 'mensen', 'schulden', 'herhaal']) d[k] = voegLijst(b[k], l[k], r[k]);
   /* Ook hier wint een wijziging van verwijderen: een schuld houdt haar persoon. */
