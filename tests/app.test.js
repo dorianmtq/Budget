@@ -272,3 +272,66 @@ test('regels van een bank-app en een kasticket', async () => {
   assert.deepEqual(await lees(['Delhaize Gent', 'Melk 1,20', 'Brood 2,30', 'Subtotaal 3,50', 'Totaal 3,50', '01/01/2027']), [['Delhaize Gent', 350, '2027-01-01', false]]);
   assert.deepEqual((await lees(['Bakker − 5 euro', 'Zara − 30 euro', 'Jan 20 euro'])).map(x => x[3]), [false, false, true]);
 });
+
+/* ---------- Dubbels in screenshots ---------- */
+/* Leest nagemaakte screenshots en geeft per vondst "naam aangevinkt". */
+async function scan(p, ...fotos) {
+  await p.clock.setFixedTime(new Date('2026-12-21T12:00:00'));
+  await p.evaluate(f => { leesAfbeelding = async () => f.shift(); return startScan(f.map((_, n) => new File(['x'], n + '.png', { type: 'image/png' }))); }, fotos);
+  return p.$$eval('.vondst', l => l.map(v => v.querySelector('[data-v=naam]').value + ' ' + v.querySelector('[data-v=aan]').checked));
+}
+test('dubbel: een verkeerd gelezen letter of langere naam', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Colruyt Gent', 6420, '2026-12-19'), uitgave('b', 'Zara', 3000, '2026-12-19')) });
+  assert.deepEqual(await scan(p, ['19 december', 'Colruvt Gent -64,20', 'Zara Belgium -30,00', 'Kinepolis -28,00']), ['Colruvt Gent false', 'Zara Belgium false', 'Kinepolis true']);
+});
+test('dubbel: de bank boekt een paar dagen later', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Colruyt', 6420, '2026-12-17')) });
+  assert.deepEqual(await scan(p, ['19 december', 'Colruyt -64,20', 'Zara -64,20']), ['Colruyt false', 'Zara true']);
+});
+test('dubbel: zelf ingegeven onder een andere naam op dezelfde dag', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'pizza met vrienden', 1850, '2026-12-19')) });
+  assert.deepEqual(await scan(p, ['19 december', 'Dominos -18,50']), ['Dominos false']);
+  assert.match(await p.textContent('.vondst .merk'), /pizza met vrienden/);
+});
+test('dubbel: een screenshot zonder datum', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Colruyt', 6420, '2026-12-15')) });
+  assert.deepEqual(await scan(p, ['Colruyt -64,20']), ['Colruyt false']);
+});
+test('dubbel: twee echte gelijke betalingen, waarvan er al een in staat', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Bus', 250, '2026-12-19')) });
+  assert.deepEqual(await scan(p, ['19 december', 'Bus -2,50', 'Bus -2,50']), ['Bus false', 'Bus true']);
+});
+test('dubbel: verkeerd gelezen in een tweede en derde overlappende screenshot', async () => {
+  const p = await toestel();
+  assert.deepEqual(await scan(p, ['19 december', 'Colruyt -64,20'], ['19 december', 'Colruvt -64,20', 'Bus -2,50'], ['19 december', 'Colruyt -64,20', 'Bus -2,50', 'Koffie -2,50']),
+    ['Colruyt true', 'Colruvt false', 'Bus true', 'Colruyt false', 'Bus false', 'Koffie true']);
+});
+test('dubbel: dezelfde rit op verschillende dagen telt gewoon mee', async () => {
+  const p = await toestel();
+  assert.deepEqual(await scan(p, ['19 december', 'Bus -2,50'], ['18 december', 'Bus -2,50']), ['Bus true', 'Bus true']);
+});
+test('dubbel: een detailscherm toont het bedrag twee keer', async () => {
+  const p = await toestel();
+  assert.deepEqual(await scan(p, ['Colruyt Gent -64,20', '19/12/2026', 'Bedrag 64,20']), ['Colruyt Gent true', 'Bedrag false']);
+});
+test('dubbel: een schuld die al open staat', async () => {
+  const s = { id: 's', kant: 'geven', persoon: 'jan', bedrag: 2000, betaald: 0, nota: '', tegen: '', klaar: false };
+  const p = await toestel({ data: { ...gegevens(), mensen: [{ id: 'jan', naam: 'Jan' }], schulden: [s] } });
+  await p.click('.nav >> text=Debts');
+  assert.deepEqual(await scan(p, ['Jan -20,00', 'Jan -5,00']), [' false', ' true']);
+});
+
+test('alle maanden toont de hele geschiedenis, met het jaar erbij en met filter', async () => {
+  const p = await toestel({ voor: p => p.clock.install({ time: new Date('2026-12-21T12:00:00') }), data: gegevens(uitgave('a', 'Pizza'), uitgave('b', 'Oud', 500, '2025-03-02'), { ...uitgave('c', 'Trein', 700, '2026-11-02'), cat: 'vervoer' }) });
+  const rijen = () => p.$$eval('#main .rij .naam', l => l.map(x => x.textContent));
+  await p.click('.nav >> text=Transactions');
+  assert.deepEqual(await rijen(), ['Pizza']);
+  await p.click('text=Show all months');
+  assert.deepEqual(await rijen(), ['Pizza', 'Trein', 'Oud']);
+  assert.match(await p.textContent('#main'), /2 March 2025/);
+  assert.match(await p.textContent('.totalen'), /22\.00 spent/);
+  await p.selectOption('#filter', 'vervoer');
+  assert.deepEqual(await rijen(), ['Trein']);
+  await p.click('text=Show one month');
+  assert.equal(await p.textContent('h1'), 'December 2026');
+});

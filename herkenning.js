@@ -153,7 +153,7 @@ function vindUitgaven(regels, nu) {
   const metBedrag = r.filter(x => x.b.length), metMin = metBedrag.filter(x => x.b[0].teken === '-');
   if (totalen.length && (metMin.length < 2 || metMin.length < metBedrag.length / 2)) {
     const naam = r.find(x => !x.b.length && !x.kopDatum && letters(x.rest) >= 3 && !RE_TOTAAL.test(x.t));
-    return [{ naam: naam?.rest || '', bedrag: Math.max(...totalen.flatMap(x => x.b.map(b => b.bedrag))), datum: r.find(x => x.datum)?.datum || nu, aan: true, bon: true, merk: 'Total of a receipt.' }];
+    return [{ naam: naam?.rest || '', bedrag: Math.max(...totalen.flatMap(x => x.b.map(b => b.bedrag))), datum: r.find(x => x.datum)?.datum || nu, zonderDatum: !r.some(x => x.datum), aan: true, bon: true, merk: 'Total of a receipt.' }];
   }
 
   /* Lijst uit een bank-app. Staat er een datum boven de eerste betaling, dan zijn datums koppen. */
@@ -179,7 +179,7 @@ function vindUitgaven(regels, nu) {
     if (!eigen && !koppen && n - 1 > gebruikt && r[n - 1] && !r[n - 1].b.length) eigen = r[n - 1].datum;
     const b = x.b[0];
     const omgeving = [r[n - 1], x, r[n + 1]].filter(y => y && (y === x || !y.b.length)).map(y => y.t).join(' ');
-    uit.push({ naam, bedrag: b.bedrag, datum: eigen || datum || nu, teken: b.teken, kleur: x.kleur, woordIn: RE_INKOMST.test(omgeving), woordUit: RE_UITGAVE.test(omgeving), aan: true });
+    uit.push({ naam, bedrag: b.bedrag, datum: eigen || datum || nu, zonderDatum: !(eigen || datum), teken: b.teken, kleur: x.kleur, woordIn: RE_INKOMST.test(omgeving), woordUit: RE_UITGAVE.test(omgeving), aan: true });
   });
   /* Inkomst of uitgave? Eerst het teken, dan de kleur, dan woorden zoals "salaris" of "betaling". */
   const min = uit.filter(u => u.teken === '-').length, plus = uit.filter(u => u.teken === '+').length;

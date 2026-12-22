@@ -118,7 +118,7 @@ function dagNaam(s) {
   if (s === vandaag()) return 'Today';
   const g = new Date(); g.setDate(g.getDate() - 1);
   if (s === iso(g)) return 'Yesterday';
-  return datumTekst(s, { weekday: 'long', day: 'numeric', month: 'long' });
+  return datumTekst(s, { weekday: 'long', day: 'numeric', month: 'long', ...(s.slice(0, 4) !== vandaag().slice(0, 4) && { year: 'numeric' }) });
 }
 let toastTimer;
 function toast(tekst, terug) {
@@ -138,6 +138,7 @@ function toast(tekst, terug) {
 let maand = vandaag().slice(0, 7);
 let pagina = ['uitgaven', 'schulden'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overzicht';
 let filter = '';          /* '', '_uit', '_in' of een soort */
+let alles = false;        /* transacties van alle maanden in één lijst */
 let kant = 'geven';
 let persoon = null;       /* geopende persoon op de schuldenpagina */
 
@@ -208,7 +209,7 @@ function tekenOverzicht() {
 }
 
 function tekenTransacties() {
-  const inMaand = l => l.filter(u => u.datum.startsWith(maand));
+  const inMaand = l => alles ? l : l.filter(u => u.datum.startsWith(maand));
   const uit = filter === '_in' ? [] : inMaand(data.uitgaven).filter(u => !filter || filter === '_uit' || u.cat === filter);
   const inn = !filter || filter === '_in' ? inMaand(data.inkomsten).map(u => ({ ...u, in: true })) : [];
   const lijst = [...uit, ...inn].sort((a, b) => b.datum.localeCompare(a.datum) || b.id.localeCompare(a.id));
@@ -223,10 +224,11 @@ function tekenTransacties() {
   const inhoud = lijst.length ? [...dagen].map(([d, l]) => {
     const s = som(l.filter(u => !u.in));
     return `<div class="dag"><span>${dagNaam(d)}</span><span class="num">${s ? geld(s) + ' spent' : ''}</span></div><ul class="rijen">${l.map(rij).join('')}</ul>`;
-  }).join('') : `<div class="leeg"><h2>Nothing here yet</h2><p>${filter ? 'No transactions of this kind this month.' : 'Add your first expense or income of this month.'}</p></div>`;
+  }).join('') : `<div class="leeg"><h2>Nothing here yet</h2><p>${filter ? `No transactions of this kind${alles ? '' : ' this month'}.` : `Add your first expense or income${alles ? '' : ' of this month'}.`}</p></div>`;
   const optie = (w, t) => `<option value="${w}" ${w === filter ? 'selected' : ''}>${esc(t)}</option>`;
   const totalen = [filter !== '_in' && `${geld(som(uit))} spent`, inn.length && `<span class="plus">+${geld(som(inn))}</span>`].filter(Boolean).join('<br>');
-  return maandKop() + `<div class="kop"><select id="filter" aria-label="Show" style="max-width:200px">${optie('', 'Everything')}${optie('_uit', 'All expenses')}${optie('_in', 'Income')}
+  return (alles ? '<header class="kop"><h1>All transactions</h1></header>' : maandKop())
+    + `<button class="knop" data-action="alle-maanden">${alles ? 'Show one month' : 'Show all months'}</button><div class="kop"><select id="filter" aria-label="Show" style="max-width:200px">${optie('', 'Everything')}${optie('_uit', 'All expenses')}${optie('_in', 'Income')}
     <optgroup label="Category">${data.cats.map(c => optie(c.id, c.naam)).join('')}</optgroup></select>
     <strong class="num totalen">${totalen}</strong></div><section class="kaart">${inhoud}</section>` + actieBalk('nieuwe-uitgave', 'Add');
 }
@@ -515,8 +517,51 @@ $('#frmInst').onsubmit = e => {
 /* ---------- Screenshot ---------- */
 let scanNr = 0, vondsten = [], scanTekst = '', fotoUrls = [];
 const scanDoel = () => $('#frmScan').elements.doel.value;
-const zelfdePost = (a, b) => a.bedrag === b.bedrag && a.datum === b.datum && kern(a.naam) === kern(b.naam);
-const isDubbel = v => (v.inkomst ? data.inkomsten : data.uitgaven).some(u => zelfdePost(u, v));
+const dagenTussen = (a, b) => Math.abs(alsDatum(a) - alsDatum(b)) / 864e5;
+/* Aantal letters verschil tussen twee woorden (Levenshtein). */
+function verschil(a, b) {
+  let rij = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) {
+    const n = [i];
+    for (let j = 1; j <= b.length; j++) n[j] = Math.min(rij[j] + 1, n[j - 1] + 1, rij[j - 1] + (a[i - 1] !== b[j - 1]));
+    rij = n;
+  }
+  return rij[b.length];
+}
+/* De lezer mist soms een letter en een bank schrijft een winkel soms langer: dat blijft dezelfde naam. */
+function lijktOp(a, b) {
+  a = kern(a); b = kern(b);
+  if (!a || !b) return false;
+  return a === b || (Math.min(a.length, b.length) > 2 && (a.includes(b) || b.includes(a))) || verschil(a, b) <= Math.max(a.length, b.length) / 5;
+}
+/* Zoekt per vondst een gelijke in lijst, van zeker naar minder zeker. Elke gelijke telt maar één keer mee,
+   zodat twee echte betalingen van hetzelfde bedrag allebei blijven staan. */
+function zoekGelijken(vondsten, lijst, regels) {
+  const vrij = new Set(lijst), paren = new Map();
+  for (const regel of regels) for (const v of vondsten) {
+    const g = !paren.has(v) && [...vrij].find(u => u.bedrag === v.bedrag && !u.inkomst === !v.inkomst && regel(u, v));
+    if (g) { vrij.delete(g); paren.set(v, g); }
+  }
+  return paren;
+}
+/* Zet v.dubbel (de uitleg voor de gebruiker) bij alles wat waarschijnlijk al bestaat. fotos = vondsten per screenshot. */
+function merkDubbels(fotos) {
+  const zelfdeDag = (u, v) => u.datum === v.datum, naam = (u, v) => lijktOp(u.naam, v.naam);
+  let uniek = [];
+  for (const foto of fotos) {
+    /* Een detailscherm toont het bedrag groot bovenaan en nog eens bij "Bedrag". */
+    for (const v of foto) if (/^(bedrag|amount|montant)$/.test(kern(v.naam)) && foto.some(x => x !== v && x.bedrag === v.bedrag)) v.dubbel = 'Same amount as another line in this screenshot.';
+    const rest = foto.filter(v => !v.dubbel);
+    const paren = zoekGelijken(rest, uniek, [(u, v) => zelfdeDag(u, v) && naam(u, v), (u, v) => (u.zonderDatum || v.zonderDatum) && naam(u, v)]);
+    for (const v of paren.keys()) v.dubbel = 'Also in an earlier screenshot.';
+    uniek = [...uniek, ...rest.filter(v => !v.dubbel)];
+  }
+  const bestaand = [...data.uitgaven, ...data.inkomsten.map(u => ({ ...u, inkomst: true }))];
+  /* Een bank boekt vaak een paar dagen na de aankoop. */
+  const paren = zoekGelijken(uniek, bestaand, [(u, v) => zelfdeDag(u, v) && naam(u, v),
+    (u, v) => dagenTussen(u.datum, v.datum) <= (v.zonderDatum ? 7 : 3) && naam(u, v), zelfdeDag]);
+  for (const [v, u] of paren) v.dubbel = `You already have “${u.naam || 'no description'}” on ${datumTekst(u.datum, { day: 'numeric', month: 'long' })}. Tick this if it is a different payment.`;
+}
 
 async function startScan(bestanden) {
   bestanden = [...bestanden].filter(b => b.type.startsWith('image/'));
@@ -543,9 +588,7 @@ async function startScan(bestanden) {
       if (nr !== scanNr) return;
       scanTekst += rijen.join('\n') + '\n';
       const nieuw = vindUitgaven(rijen, vandaag());
-      /* Wie scrolt en meerdere screenshots neemt, heeft dezelfde betaling vaak twee keer in beeld. */
-      for (const v of nieuw) v.dubbel = gevonden.some(g => !g.inkomst === !v.inkomst && zelfdePost(g, v));
-      gevonden.push(...nieuw);
+      gevonden.push(nieuw);
     }
   } catch (err) {
     if (nr !== scanNr) return;
@@ -553,7 +596,8 @@ async function startScan(bestanden) {
     status.textContent = '';
     return fout(f, navigator.onLine ? 'This image could not be read. Try another screenshot.' : 'The first time, you need internet to download the reader. Try again when you are online.');
   }
-  vondsten = gevonden;
+  merkDubbels(gevonden);
+  vondsten = gevonden.flat();
   if (!vondsten.length) {
     status.textContent = 'No amounts found. Try a sharper screenshot, or add it yourself.';
     return;
@@ -584,13 +628,14 @@ function tekenScan() {
       naam = w.nota;
       aan = vondsten.length === 1 || !!(w.id || w.naam);
       merk = '';
-      if (v.dubbel) { aan = false; merk = 'Also in an earlier screenshot.'; }
+      const al = data.schulden.find(s => !s.klaar && s.persoon === w.id && s.bedrag === v.bedrag);
+      if (v.dubbel && !v.dubbel.startsWith('You')) { aan = false; merk = v.dubbel; }
+      if (al) { aan = false; merk = 'You already have an open debt of this amount with this person. Tick this if it is a different one.'; }
       rest = `<select data-v="kant" aria-label="Direction"><option value="geven" ${kant === 'geven' ? 'selected' : ''}>I owe them</option><option value="krijgen" ${kant === 'krijgen' ? 'selected' : ''}>They owe me</option></select>
         <div class="persoonveld">${persoonVeld(w.id, w.naam)}</div>`;
     } else {
       const c = raadSoort(v.naam, data.uitgaven), cat = v.inkomst ? '_in' : data.cats.some(x => x.id === c) ? c : 'overig';
-      if (v.dubbel) { aan = false; merk = 'Also in an earlier screenshot.'; }
-      if (isDubbel(v)) { aan = false; merk = 'You already have this one.'; }
+      if (v.dubbel) { aan = false; merk = v.dubbel; }
       rest = `<select data-v="cat" aria-label="Category"><option value="_in" ${cat === '_in' ? 'selected' : ''}>Income</option><optgroup label="Expense">${catOpties(cat)}</optgroup></select>${datum(v)}`;
     }
     return `<div class="vondst"><input type="checkbox" data-v="aan" ${aan ? 'checked' : ''} aria-label="Add this one">
@@ -670,7 +715,8 @@ $('#backupBestand').onchange = async e => {
 /* ---------- Klikken ---------- */
 const acties = {
   maand: b => glad(() => { const d = alsDatum(maand + '-01'); d.setMonth(d.getMonth() + Number(b.dataset.stap)); maand = iso(d).slice(0, 7); teken(); $(`[data-action=maand][data-stap="${b.dataset.stap}"]`).focus(); }, b.dataset.stap > 0 ? 'vooruit' : 'terug'),
-  filter: b => { filter = b.dataset.cat; naar('uitgaven'); },
+  'alle-maanden': () => glad(() => { alles = !alles; teken(); scrollTo(0, 0); $('[data-action=alle-maanden]').focus(); }),
+  filter: b => { filter = b.dataset.cat; alles = false; naar('uitgaven'); },
   kant: b => glad(() => { kant = b.dataset.kant; teken(); }),
   'naar-schuld': b => { kant = b.dataset.kant; naar('schulden'); },
   instellingen: openInst,
@@ -710,7 +756,7 @@ const acties = {
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-action], [data-page]');
-  if (b?.dataset.page) { if (b.dataset.page === 'uitgaven') filter = ''; return naar(b.dataset.page); }
+  if (b?.dataset.page) { if (b.dataset.page === 'uitgaven') { filter = ''; alles = false; } return naar(b.dataset.page); }
   if (b) return acties[b.dataset.action](b);
 });
 /* Thema geldt per toestel, dus apart van de gegevens en niet in de back-up. */
