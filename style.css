@@ -15,41 +15,44 @@
   --rond: 16px;
 }
 /* Thema's: zonder data-thema volgt de app het toestel. Donker staat twee keer: voor het toestel en als vaste keuze. */
-:root[data-thema=licht], :root[data-thema=blauw], :root[data-thema=roze] { color-scheme: light; }
+:root[data-thema=licht], :root[data-thema=blauw] { color-scheme: light; }
 :root[data-thema=blauw] {
   --vlak: #eef4fb; --lijn: #d9e3ef; --spoor: #e2eaf4; --inkt: #0f1b2d; --inkt2: #55657a;
   --accent: #1f5fbf; --accent-zacht: #dce8f8;
 }
 :root[data-thema=roze] {
-  --vlak: #fbf1f5; --lijn: #f0dce5; --spoor: #f5e4ec; --inkt: #2a1520; --inkt2: #75606a;
-  --accent: #b0306a; --accent-zacht: #f8dfea;
+  color-scheme: dark;
+  --vlak: #9c2459; --kaart: #b02f69; --lijn: #c95a8c; --spoor: #861a49; --inkt: #ffffff; --inkt2: #ffe3ee;
+  --accent: #ffffff; --op-accent: #9c2459; --accent-zacht: #861a49; --fout: #ffe27a;
+  --s1: #5cc8ff; --s2: #ffa347; --s3: #35f0c0; --s4: #ffe600;
+  --s5: #ffb5f5; --s6: #93f02e; --s7: #bfb2ff; --s8: #ffab7a; --s0: #e3dde0;
 }
 :root[data-thema=donker] {
   color-scheme: dark;
-  --vlak: #0e1110;
-  --kaart: #191b1a;
-  --inkt: #eef1ef;
-  --inkt2: #a0a9a5;
-  --lijn: #2d322f;
-  --spoor: #2d322f;
-  --accent: #7fd3bf;
-  --op-accent: #08251f;
-  --accent-zacht: #1c3530;
+  --vlak: #07080c;
+  --kaart: #12151d;
+  --inkt: #f1f5ff;
+  --inkt2: #9aa6bd;
+  --lijn: #252b38;
+  --spoor: #252b38;
+  --accent: #5b9bff;
+  --op-accent: #04102a;
+  --accent-zacht: #14264a;
   --fout: #ff8f8f;
   --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
   --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s0: #7d8682;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-thema]) {
-    --vlak: #0e1110;
-    --kaart: #191b1a;
-    --inkt: #eef1ef;
-    --inkt2: #a0a9a5;
-    --lijn: #2d322f;
-    --spoor: #2d322f;
-    --accent: #7fd3bf;
-    --op-accent: #08251f;
-    --accent-zacht: #1c3530;
+    --vlak: #07080c;
+    --kaart: #12151d;
+    --inkt: #f1f5ff;
+    --inkt2: #9aa6bd;
+    --lijn: #252b38;
+    --spoor: #252b38;
+    --accent: #5b9bff;
+    --op-accent: #04102a;
+    --accent-zacht: #14264a;
     --fout: #ff8f8f;
     --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
     --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s0: #7d8682;
@@ -61,6 +64,13 @@ body {
   margin: 0; background: var(--vlak); color: var(--inkt);
   font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
   -webkit-tap-highlight-color: transparent;
+}
+/* Zachte dodo achter de inhoud, in de kleur van het thema. */
+body::before {
+  content: ""; position: fixed; z-index: -1; right: -40px; bottom: 90px; width: min(88vw, 560px); aspect-ratio: 11 / 10;
+  background: var(--accent); opacity: .07; pointer-events: none;
+  --dodo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='85 105 330 300'%3E%3Cpath fill-rule='evenodd' d='M286 112c62 0 106 45 106 104 0 44-18 68-18 104 0 34 14 58 30 82H226c18-30 30-56 26-88-2-16-10-28-18-38 24-16 36-40 34-72-2-34-18-60-44-76 16-10 38-16 62-16zM318 186a17 17 0 1 0 0 34 17 17 0 0 0 0-34z'/%3E%3Cpath fill-rule='evenodd' d='M202 140c28 12 46 34 48 64 2 32-16 54-46 64-36 12-66 20-80 54-22-20-34-52-28-88 10-56 56-92 106-94z'/%3E%3C/svg%3E");
+  -webkit-mask: var(--dodo) center / contain no-repeat; mask: var(--dodo) center / contain no-repeat;
 }
 h1, h2, h3, p { margin: 0; }
 h2 { font-size: 1.1rem; }
@@ -261,6 +271,7 @@ input:not([type=radio], [type=checkbox]), select {
   .nav button[aria-current] { background: var(--accent-zacht); }
   body { padding-left: 190px; }
   .top { padding: 16px 20px 0 28px; }
+  body::before { bottom: 0; right: 0; }
   main { padding: 8px 28px 60px; gap: 18px; }
   .acties { position: static; padding: 0; background: none; justify-content: flex-end; }
   .acties button { flex: none; }
