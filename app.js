@@ -382,6 +382,20 @@ function glad(doe, richting = '') {
   };
 }
 
+/* Het toetsenbord van een gsm schuift over de pagina heen. Geef door hoeveel plaats er overblijft, zodat vensters erboven blijven. */
+if (window.visualViewport) {
+  const meet = () => {
+    const v = visualViewport, h = document.documentElement;
+    if (v.scale > 1.01) return;   /* ingezoomd is geen toetsenbord */
+    h.style.setProperty('--zicht', v.height + 'px');
+    h.style.setProperty('--toets', Math.max(0, innerHeight - v.height - v.offsetTop) + 'px');
+  };
+  visualViewport.addEventListener('resize', () => { meet(); const a = document.activeElement; if (a?.matches('dialog input')) a.scrollIntoView({ block: 'nearest' }); });
+  visualViewport.addEventListener('scroll', meet);
+}
+/* Op een gsm opent het toetsenbord pas als je het veld aantikt, anders botst het met het binnenschuiven. */
+const kiesVeld = el => { if (!matchMedia('(pointer: coarse)').matches) el.select(); };
+
 /* Elk venster krijgt een kruisje, en op een gsm sluit het ook door het naar beneden te trekken. Allebei werken als Cancel. */
 for (const d of document.querySelectorAll('dialog')) {
   const titel = d.querySelector('h2'), kop = document.createElement('div');
@@ -567,7 +581,7 @@ function openSaldo(id) {
   f.elements.cash.value = invoer(id === 'bank' ? r.nu() : Math.max(0, r.nu()));
   fout(f, '');
   $('#dlgCash').showModal();
-  f.elements.cash.select();
+  kiesVeld(f.elements.cash);
 }
 $('#frmSchuif').onsubmit = e => {
   e.preventDefault();
@@ -885,7 +899,7 @@ const acties = {
   bank: () => openSaldo('bank'),
   spaar: () => openSaldo('spaar'),
   cash: () => openSaldo('cash'),
-  schuif: () => { const f = $('#frmSchuif'); f.reset(); fout(f, ''); $('#dlgSchuif').showModal(); f.elements.bedrag.focus(); },
+  schuif: () => { const f = $('#frmSchuif'); f.reset(); fout(f, ''); $('#dlgSchuif').showModal(); kiesVeld(f.elements.bedrag); },
   instellingen: () => { $('#dlgApp').close(); openInst(); },
   'app-instellingen': () => { $('#thema').value = document.documentElement.dataset.thema || ''; fout($('#frmApp'), ''); $('#dlgApp').showModal(); },
   'vaste-kosten': () => { $('#dlgApp').close(); tekenHerhaal(); $('#dlgVast').showModal(); },

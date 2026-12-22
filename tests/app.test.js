@@ -626,3 +626,28 @@ test('saldo: een verouderde app overschrijft geen gegevens van een nieuwere', as
   assert.equal(cloud.doc, nieuwer);
   assert.deepEqual((await namen(p)).sort(), ['Brood', 'Pizza']);
 });
+/* Op een gsm verkleint het toetsenbord alleen het zichtbare deel, niet de pagina. */
+const toetsenbord = (p, hoog, top = 0) => p.evaluate(([h, t]) => {
+  for (const [k, v] of [['height', innerHeight - h], ['offsetTop', t]]) Object.defineProperty(visualViewport, k, { configurable: true, get: () => v });
+  visualViewport.dispatchEvent(new Event('resize'));
+}, [hoog, top]);
+test('toetsenbord: elk venster blijft er volledig boven', async () => {
+  const p = await toestel({ opties: { viewport: { width: 390, height: 760 }, hasTouch: true, isMobile: true } });
+  for (const id of await p.$$eval('dialog', l => l.map(d => d.id))) for (const top of [0, 120]) {
+    await p.evaluate(i => document.getElementById(i).showModal(), id);
+    await toetsenbord(p, 336, top);
+    const r = await p.$eval('#' + id, d => { const r = d.getBoundingClientRect(); return [r.top, r.bottom]; });
+    assert.ok(r[0] >= top && Math.abs(r[1] - (424 + top)) < 1, `${id} ${top}: ${r}`);
+    await toetsenbord(p, 0);
+    assert.equal(await p.$eval('#' + id, d => Math.round(d.getBoundingClientRect().bottom)), 760);
+    await p.evaluate(i => document.getElementById(i).close(), id);
+  }
+});
+test('toetsenbord: springt op een gsm niet open bij geld verplaatsen of een saldo', async () => {
+  const p = await toestel({ opties: { hasTouch: true, isMobile: true } });
+  for (const a of ['schuif', 'spaar']) {
+    await p.click(`#main [data-action=${a}]`);
+    assert.equal(await p.evaluate(() => document.activeElement.matches('input')), false);
+    await p.click('dialog[open] [aria-label=Close]');
+  }
+});
