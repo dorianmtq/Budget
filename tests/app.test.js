@@ -59,7 +59,7 @@ const gegevens = (...uitgaven) => ({ versie: 2, uitgaven, inkomsten: [], mensen:
 const namen = p => p.evaluate(() => data.uitgaven.map(u => u.naam).sort());
 const online = () => JSON.parse(cloud.doc).uitgaven.map(u => u.naam).sort();
 async function login(p, soort = 'Log in') {
-  await p.click('.nav >> text=Settings');
+  await p.click('[aria-label=Settings]');
   await p.click('#accountKnop');
   await p.click(`#frmAccount .keuze >> text=${soort}`);
   await p.fill('[name=email]', 'a@b.be');
@@ -68,7 +68,7 @@ async function login(p, soort = 'Log in') {
   await p.waitForFunction(() => !document.querySelector('dialog[open]'));
 }
 async function logUit(p) {
-  await p.click('.nav >> text=Settings');
+  await p.click('[aria-label=Settings]');
   await p.click('#accountKnop');
   await p.click('text=Log out');
 }
@@ -94,7 +94,7 @@ test('de app opent zonder internet', async () => {
   await p.reload();
   await p.context().setOffline(true);
   await p.reload();
-  await p.click('.nav >> text=Settings');
+  await p.click('[aria-label=Settings]');
   assert.match(await p.textContent('#dlgApp'), /Not logged in/);
 });
 
@@ -182,11 +182,11 @@ test('een geblokkeerde sync is zichtbaar in het menu', async () => {
   const p = await toestel();
   await login(p);
   await p.evaluate(() => { syncStatus = 'opnieuw'; toonSync(); });
-  assert.equal(await p.locator('.nav .let-op').count(), 1);
+  assert.equal(await p.locator('.top .let-op').count(), 1);
 });
 test('wachtwoord vergeten toont het antwoord in het venster zelf', async () => {
   const p = await toestel();
-  await p.click('.nav >> text=Settings');
+  await p.click('[aria-label=Settings]');
   await p.click('#accountKnop');
   await p.fill('[name=email]', 'a@b.be');
   await p.click('text=Forgot password?');
@@ -228,7 +228,7 @@ test('de herinnering aan een back-up verdwijnt met een account', async () => {
 });
 test('een back-up terugzetten kan vanuit de instellingen', async () => {
   const p = await toestel();
-  await p.click('.nav >> text=Settings');
+  await p.click('[aria-label=Settings]');
   await p.setInputFiles('#backupBestand', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"nee":1}') });
   await p.locator('#dlgApp >> text=not a backup').waitFor({ timeout: 3000 });
   await p.setInputFiles('#backupBestand', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(gegevens(uitgave('a', 'Pizza')))) });
@@ -402,4 +402,105 @@ test('venster: naar beneden trekken sluit, een klein stukje of midden in de lijs
   assert.equal(await open(), 0, 'ver genoeg');
   await p.click('.nav >> text=Budget');
   assert.equal(await p.evaluate(() => document.querySelector('#dlgInst').style.transform), '');
+});
+
+/* ---------- Boekhouding ---------- */
+const op = tijd => p => p.clock.install({ time: new Date(tijd) });
+const ga = async (p, tijd) => { await p.clock.setFixedTime(new Date(tijd)); await p.reload(); };
+const huur = { id: 'h', in: false, naam: 'Huur', bedrag: 45000, cat: 'wonen', dag: 31, tot: '2026-12' };
+test('boek: een herhaalde uitgave komt elke maand vanzelf, ook op de 31ste', async () => {
+  const p = await toestel({ voor: op('2026-12-31T12:00:00') });
+  await p.click('[data-action=nieuwe-uitgave]');
+  await p.fill('#frmUitgave [name=bedrag]', '450'); await p.fill('#frmUitgave [name=naam]', 'Huur');
+  await p.check('[name=herhaal]'); await p.click('#frmUitgave .hoofd');
+  await ga(p, '2027-02-27T12:00:00');
+  assert.deepEqual(await p.evaluate(() => data.uitgaven.map(u => u.datum)), ['2026-12-31', '2027-01-31']);
+  await ga(p, '2027-03-01T12:00:00');
+  assert.deepEqual(await p.evaluate(() => data.uitgaven.map(u => u.datum)), ['2026-12-31', '2027-01-31', '2027-02-28']);
+  await p.reload();
+  assert.equal(await p.evaluate(() => data.uitgaven.length), 3);
+  await p.evaluate(() => openUitgave(data.uitgaven[2]));
+  assert.equal(await p.isChecked('[name=herhaal]'), true);
+  await p.click('#frmUitgave .hoofd');
+  assert.equal(await p.evaluate(() => data.herhaal[0].dag), 31);
+  await p.evaluate(() => openUitgave(data.uitgaven[2]));
+  await p.uncheck('[name=herhaal]'); await p.click('#frmUitgave .hoofd');
+  await ga(p, '2027-05-01T12:00:00');
+  assert.equal(await p.evaluate(() => data.uitgaven.length), 3);
+});
+test('boek: een herhaling die al van een screenshot kwam wordt niet dubbel gezet', async () => {
+  const p = await toestel({ voor: op('2027-01-31T12:00:00'), data: { ...gegevens(uitgave('x', 'Huur appartement', 45000, '2027-01-29')), herhaal: [huur] } });
+  assert.deepEqual(await namen(p), ['Huur appartement']);
+});
+test('boek: twee toestellen maken samen maar één herhaling', async () => {
+  const d = { ...gegevens(), herhaal: [huur] };
+  const een = await toestel({ voor: op('2027-01-31T12:00:00'), data: d }), twee = await toestel({ voor: op('2027-01-31T12:00:00'), data: d });
+  await login(een); await login(twee); await nuSync(een);
+  assert.deepEqual(online(), ['Huur']);
+  assert.deepEqual(await namen(een), ['Huur']);
+});
+test('boek: nog te komen vaste kosten tellen mee in het dagbedrag', async () => {
+  const p = await toestel({ voor: op('2027-01-22T12:00:00'), data: { ...gegevens(), budgets: { '2027-01': 55000 }, herhaal: [huur] } });
+  assert.match(await p.textContent('.tip'), /€450\.00.*€10\.00 a day/s);
+});
+test('boek: cash betalen en ontvangen past het cashbedrag aan', async () => {
+  const p = await toestel({ data: { ...gegevens(), cash: 5000 } });
+  await p.click('[data-action=nieuwe-uitgave]');
+  await p.fill('#frmUitgave [name=bedrag]', '12,50'); await p.check('#frmUitgave [name=cash]'); await p.click('#frmUitgave .hoofd');
+  const tegel = () => p.textContent('[data-action=cash] b');
+  assert.equal(await tegel(), '€37.50');
+  await p.click('[data-action=cash]'); await p.fill('#frmCash [name=cash]', '20'); await p.click('#frmCash .hoofd');
+  await p.reload();
+  assert.equal(await tegel(), '€20.00');
+  await p.evaluate(() => { data.uitgaven = []; bewaar(); });
+  assert.equal(await tegel(), '€32.50');
+});
+test('boek: zoeken houdt het toetsenbord open en vindt naam en bedrag', async () => {
+  const p = await toestel({ voor: op('2026-12-21T12:00:00'), data: gegevens(uitgave('a', 'Pizza', 1250), uitgave('b', 'Trein', 700)) });
+  await p.click('.nav >> text=Transactions');
+  await p.click('#zoek'); await p.keyboard.type('piz');
+  const rijen = () => p.$$eval('#main .rij .naam', l => l.map(x => x.textContent));
+  assert.deepEqual(await rijen(), ['Pizza']);
+  assert.equal(await p.evaluate(() => document.activeElement.id), 'zoek');
+  await p.fill('#zoek', '7,00');
+  assert.deepEqual(await rijen(), ['Trein']);
+});
+test('boek: het maandoverzicht springt naar een maand', async () => {
+  const p = await toestel({ voor: op('2026-12-21T12:00:00'), data: gegevens(uitgave('a', 'Pizza'), uitgave('b', 'Trein', 700, '2026-11-02')) });
+  assert.equal(await p.locator('.maanden button').count(), 6);
+  await p.click('.maanden button >> nth=4');
+  assert.equal(await p.textContent('h1'), 'November 2026');
+});
+test('boek: export voor Excel', async () => {
+  const p = await toestel({ data: { ...gegevens({ ...uitgave('a', '=1+1;"x"', 1250), cash: true }), inkomsten: [{ id: 'i', naam: 'Loon', bedrag: 100000, datum: '2026-12-01' }] } });
+  await p.click('[aria-label=Settings]');
+  const [d] = await Promise.all([p.waitForEvent('download'), p.click('text=Export for Excel')]);
+  assert.equal(fs.readFileSync(await d.path(), 'utf8'), '\ufeff"Date";"Type";"Category";"Description";"Amount";"Cash"\r\n"2026-12-01";"Income";"";"Loon";"1000,00";""\r\n"2026-12-05";"Expense";"Food";"\'=1+1;""x""";"-12,50";"yes"');
+});
+test('instellingen: een herhaling stoppen, en terugdraaien', async () => {
+  const p = await toestel({ voor: op('2026-12-31T12:00:00'), data: { ...gegevens(uitgave('h', 'Huur')), herhaal: [huur] } });
+  await p.click('[aria-label=Settings]');
+  await p.click('[aria-label="Stop Huur"]');
+  assert.deepEqual(await p.evaluate(() => [data.herhaal.length, data.uitgaven.length]), [0, 1]);
+  await p.click('#toast button');
+  assert.equal(await p.evaluate(() => data.herhaal.length), 1);
+});
+test('instellingen: alles wissen vraagt eerst en kan terug', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
+  await p.click('[aria-label=Settings]');
+  p.once('dialog', d => d.dismiss());
+  await p.click('text=Delete all data');
+  assert.equal(await p.evaluate(() => data.uitgaven.length), 1);
+  p.once('dialog', d => d.accept());
+  await p.click('text=Delete all data');
+  assert.equal(await p.evaluate(() => data.uitgaven.length), 0);
+  await p.click('#toast button');
+  assert.equal(await p.evaluate(() => data.uitgaven.length), 1);
+});
+test('instellingen: wachtwoord wijzigen als je ingelogd bent', async () => {
+  const p = await toestel();
+  await login(p);
+  await p.click('[aria-label=Settings]'); await p.click('#accountKnop');
+  await p.click('text=Change password');
+  await p.locator('#dlgAccount >> text=email to choose a new password').waitFor();
 });

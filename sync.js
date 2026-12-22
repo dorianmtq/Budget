@@ -101,7 +101,7 @@ function samenvoegen(b, l, r) {
   b ||= leegData();
   const d = { versie: l.versie, cash: kies(b.cash ?? 0, l.cash, r.cash) };
   for (const k of ['budgets', 'delen', 'vast']) d[k] = voegMap(b[k], l[k], r[k]);
-  for (const k of ['cats', 'uitgaven', 'inkomsten', 'mensen', 'schulden']) d[k] = voegLijst(b[k], l[k], r[k]);
+  for (const k of ['cats', 'uitgaven', 'inkomsten', 'mensen', 'schulden', 'herhaal']) d[k] = voegLijst(b[k], l[k], r[k]);
   /* Ook hier wint een wijziging van verwijderen: een schuld houdt haar persoon. */
   for (const s of d.schulden) {
     const p = !d.mensen.some(x => x.id === s.persoon) && [...l.mensen, ...r.mensen].find(x => x.id === s.persoon);
@@ -148,6 +148,7 @@ async function sync() {
       else syncStatus = e.code === 'NETWORK' || !navigator.onLine ? 'offline' : 'fout';
     } finally {
       bezig = null; toonSync();
+      if (sessie && vulHerhaal()) bewaar();
       if (nogEens) { nogEens = false; planSync(500); }
     }
   })();
@@ -198,7 +199,7 @@ function toonSync() {
   const k = $('#accountKnop');
   if (k) k.textContent = sessie ? 'Account' : 'Log in or create account';
   /* Deze twee lossen zichzelf niet op, dus toon het ook buiten de instellingen. */
-  $('.nav [data-action=app-instellingen]').classList.toggle('let-op', !!sessie && ['opnieuw', 'regels'].includes(syncStatus));
+  $('.top [data-action=app-instellingen]').classList.toggle('let-op', !!sessie && ['opnieuw', 'regels'].includes(syncStatus));
 }
 
 const FOUTEN = {
@@ -232,6 +233,7 @@ function tekenAccount() {
     ? 'Your account keeps your budget the same on your phone and PC. Anything already on this device is added to it.'
     : 'Log in with the same email and password on each device. Anything already on this device is added to your account.';
   $('#vergeten').hidden = nieuw;
+  $('#wachtwoordInfo').textContent = '';
   toonSync();
 }
 $('#frmAccount').onchange = e => { if (e.target.name === 'soort') { fout($('#frmAccount'), ''); tekenAccount(); } };
@@ -260,6 +262,10 @@ Object.assign(acties, {
     try { await wachtwoordVergeten(email); fout(f, ''); $('#accountUitleg').textContent = 'If this email has an account, you will get an email to choose a new password.'; }
     catch (err) { fout(f, foutTekst(err)); }
   },
+  wachtwoord: async () => {
+    try { await wachtwoordVergeten(sessie.email); $('#wachtwoordInfo').textContent = 'You will get an email to choose a new password. After that, log in again on all your devices.'; }
+    catch (err) { fout($('#frmAccount'), foutTekst(err)); }
+  },
   uitloggen: async () => {
     for (const d of document.querySelectorAll('dialog[open]')) d.close();
     toast(await logUit() ? 'Logged out. Your data is safe in your account.' : 'Logged out. Your last changes are not online yet, so your data stays on this device.');
@@ -281,5 +287,6 @@ teken = function () {
 
 /* Zonder geldige gegevens op dit toestel zou alles hier verwijderd lijken, en dan ook online verdwijnen. */
 if (sessie && !schoon(leesJson(SLEUTEL))) localStorage.removeItem(BASIS);
+if (!sessie && vulHerhaal()) bewaar();
 teken();
 if (sessie) sync();

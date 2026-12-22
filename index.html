@@ -24,8 +24,10 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
   <button data-page="uitgaven"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Transactions</button>
   <button data-page="schulden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4M20 16H5l4 4"/></svg>Debts</button>
   <button data-action="instellingen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>Budget</button>
-  <button data-action="app-instellingen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>Settings</button>
 </nav>
+
+<header class="top"><img src="icon-192.png" alt="" width="30" height="30"><b>Dodo Budget</b>
+  <button class="pijl" data-action="app-instellingen" aria-label="Settings"><svg class="icoon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></header>
 
 <main id="main"></main>
 
@@ -47,6 +49,8 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
     <label><span id="naamLabel">What for?</span><input name="naam" autocomplete="off" maxlength="80"></label>
     <label id="catVeld">Category<select name="cat"></select></label>
     <label>Date<input name="datum" type="date"></label>
+    <label class="aanvink"><input type="checkbox" name="cash"><span id="cashLabel">Paid in cash</span></label>
+    <label class="aanvink"><input type="checkbox" name="herhaal"><span>Repeat every month<small>Added by itself. Changes here also count for the coming months.</small></span></label>
     <p class="fout" role="alert"></p>
     <div class="knoppen">
       <button type="button" class="weg" data-action="wis-uitgave">Delete</button>
@@ -131,7 +135,9 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
 <dialog id="dlgApp" aria-labelledby="titelApp">
   <form id="frmApp" novalidate>
     <h2 id="titelApp">Settings</h2>
+    <h3>Account</h3>
     <div class="accountrij"><p class="uitleg" data-sync></p><button type="button" class="knop" id="accountKnop" data-action="account">Account</button></div>
+    <h3>Appearance</h3>
     <label>Colours<select id="thema">
       <option value="">Same as this device</option>
       <option value="licht">Light</option>
@@ -139,14 +145,20 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
       <option value="blauw">Blue</option>
       <option value="roze">Pink</option>
     </select></label>
-    <details>
-      <summary>Back up or move your data</summary>
-      <p class="uitleg">Save a backup now and then, or use one to move everything to another device. With an account, your devices stay the same by themselves.</p>
-      <div class="knoppen links">
-        <button type="button" data-action="backup">Save backup</button>
-        <button type="button" data-action="herstel">Restore backup</button>
-      </div>
-    </details>
+    <h3>Budget</h3>
+    <div class="knoppen links"><button type="button" data-action="instellingen">Budget and categories</button></div>
+    <h3>Every month</h3>
+    <div id="herhaalLijst"></div>
+    <h3>Your data</h3>
+    <p class="uitleg">Save a backup now and then, or use one to move everything to another device. With an account, your devices stay the same by themselves.</p>
+    <div class="knoppen links">
+      <button type="button" data-action="backup">Save backup</button>
+      <button type="button" data-action="herstel">Restore backup</button>
+      <button type="button" data-action="csv">Export for Excel</button>
+      <button type="button" class="weg" data-action="wis-alles">Delete all data</button>
+    </div>
+    <h3>Privacy</h3>
+    <p class="uitleg">Screenshots are read on this device and never uploaded. Your budget only goes online if you log in, and only you can open it.</p>
     <p class="fout" role="alert"></p>
     <div class="knoppen">
       <button type="button" class="hoofd" data-action="sluit">Done</button>
@@ -174,8 +186,10 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
       <p class="uitleg" data-sync></p>
       <div class="knoppen links">
         <button type="button" data-action="sync-nu">Sync now</button>
+        <button type="button" data-action="wachtwoord">Change password</button>
         <button type="button" data-action="uitloggen">Log out</button>
       </div>
+      <p class="uitleg" id="wachtwoordInfo" role="status"></p>
       <p class="uitleg">Log in with the same email and password on your other devices to see the same budget.</p>
     </div>
     <p class="fout" role="alert"></p>

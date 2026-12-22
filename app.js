@@ -12,8 +12,9 @@ const STANDAARD_CATS = [
   { id: 'wonen', naam: 'Home and bills', kleur: 7 },
   { id: 'overig', naam: 'Other', kleur: 0 },
 ];
+/* cash = beginbedrag; wat je nu hebt is dat plus alle cashtransacties, zie cashNu(). herhaal = elke maand opnieuw, tot = laatste maand die al gemaakt is. */
 /* delen = grens in procent van het budget, vast = grens in centen. Een soort heeft er hoogstens een van de twee. */
-const leegData = () => ({ versie: 2, cash: 0, budgets: {}, delen: {}, vast: {}, cats: structuredClone(STANDAARD_CATS), uitgaven: [], inkomsten: [], mensen: [], schulden: [] });
+const leegData = () => ({ versie: 2, cash: 0, budgets: {}, delen: {}, vast: {}, cats: structuredClone(STANDAARD_CATS), uitgaven: [], inkomsten: [], mensen: [], schulden: [], herhaal: [] });
 
 const isDatum = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isCent = n => Number.isSafeInteger(n) && n >= 0;
@@ -24,7 +25,7 @@ const goedId = id => typeof id === 'string' && /^[a-z0-9-]+$/.test(id) ? id : ni
 function schoon(r) {
   if (!r || typeof r !== 'object' || !Array.isArray(r.uitgaven) || !Array.isArray(r.schulden)) return null;
   const d = leegData();
-  if (isCent(r.cash)) d.cash = r.cash;
+  if (Number.isSafeInteger(r.cash)) d.cash = r.cash;
   for (const [m, v] of Object.entries(r.budgets || {})) if (/^\d{4}-\d{2}$/.test(m) && isCent(v)) d.budgets[m] = v;
   for (const c of Array.isArray(r.cats) ? r.cats : []) {
     if (c && /^[a-z0-9-]+$/.test(c.id) && c.naam && !d.cats.some(x => x.id === c.id))
@@ -35,10 +36,13 @@ function schoon(r) {
     if (isCent(v) && v) d.vast[c.id] = v;
     else if (p > 0 && p <= 100) d.delen[c.id] = p;
   }
-  const post = u => ({ id: goedId(u.id), bedrag: u.bedrag, datum: u.datum, naam: String(u.naam || '').slice(0, 80) });
+  const post = u => ({ id: goedId(u.id), bedrag: u.bedrag, datum: u.datum, naam: String(u.naam || '').slice(0, 80), ...(u.cash && { cash: true }) });
   const ok = u => u && isCent(u.bedrag) && isDatum(u.datum);
   d.uitgaven = r.uitgaven.filter(ok).map(u => ({ ...post(u), cat: d.cats.some(c => c.id === u.cat) ? u.cat : 'overig' }));
   d.inkomsten = (Array.isArray(r.inkomsten) ? r.inkomsten : []).filter(ok).map(post);
+  for (const h of Array.isArray(r.herhaal) ? r.herhaal : [])
+    if (h && isCent(h.bedrag) && h.dag >= 1 && h.dag <= 31 && /^20\d{2}-(0[1-9]|1[0-2])$/.test(h.tot))
+      d.herhaal.push({ id: goedId(h.id), in: !!h.in, bedrag: h.bedrag, naam: String(h.naam || '').slice(0, 80), cat: d.cats.some(c => c.id === h.cat) ? h.cat : 'overig', dag: Math.floor(h.dag), tot: h.tot });
   for (const p of Array.isArray(r.mensen) ? r.mensen : []) if (p?.naam) d.mensen.push({ id: goedId(p.id), naam: String(p.naam).slice(0, 60) });
   for (const s of r.schulden) {
     if (!s || !isCent(s.bedrag)) continue;
@@ -92,6 +96,7 @@ const alsDatum = s => { const [j, m, d] = s.split('-').map(Number); return new D
 const datumTekst = (s, o) => alsDatum(s).toLocaleDateString('en-GB', o);
 const som = l => l.reduce((t, x) => t + x.bedrag, 0);
 const open = s => s.klaar ? 0 : s.bedrag - s.betaald;
+const cashNu = () => data.cash + som(data.inkomsten.filter(u => u.cash)) - som(data.uitgaven.filter(u => u.cash));
 const catVan = id => data.cats.find(c => c.id === id) || data.cats.at(-1);
 const naamVan = id => data.mensen.find(p => p.id === id)?.naam || '';
 const kleur = c => `background:var(--s${c.kleur})`;
@@ -121,6 +126,30 @@ function dagNaam(s) {
   if (s === iso(g)) return 'Yesterday';
   return datumTekst(s, { weekday: 'long', day: 'numeric', month: 'long', ...(s.slice(0, 4) !== vandaag().slice(0, 4) && { year: 'numeric' }) });
 }
+/* ---------- Elke maand herhalen ---------- */
+const andereMaand = (m, n) => { const d = alsDatum(m + '-01'); d.setMonth(d.getMonth() + n); return iso(d).slice(0, 7); };
+/* Dag 31 wordt in een korte maand de laatste dag. */
+const dagIn = (m, dag) => { const [j, mm] = m.split('-').map(Number); return `${m}-${String(Math.min(dag, new Date(j, mm, 0).getDate())).padStart(2, '0')}`; };
+/* Een gemaakte transactie heet <id>-<maand>, zodat twee toestellen samen dezelfde maken. */
+const herhaalVan = id => data.herhaal.find(h => h.id === id || h.id === id.replace(/-\d{4}-\d{2}$/, ''));
+/* Zet alles klaar wat intussen aan de beurt was. Geeft true terug als er iets veranderde. */
+function vulHerhaal() {
+  let anders = false;
+  for (const h of data.herhaal) for (let m; dagIn(m = andereMaand(h.tot, 1), h.dag) <= vandaag();) {
+    const lijst = h.in ? data.inkomsten : data.uitgaven, u = { id: `${h.id}-${m}`, bedrag: h.bedrag, naam: h.naam, datum: dagIn(m, h.dag) };
+    /* Kwam ze al binnen via een screenshot, dan niet nog eens. */
+    if (!lijst.some(x => x.id === u.id || (x.datum.startsWith(m) && x.bedrag === h.bedrag && lijktOp(x.naam, h.naam)))) lijst.push(h.in ? u : { ...u, cat: catVan(h.cat).id });
+    h.tot = m; anders = true;
+  }
+  return anders;
+}
+function tekenHerhaal() {
+  $('#herhaalLijst').innerHTML = data.herhaal.length ? `<ul class="rijen">${data.herhaal.map(h => {
+    const naam = esc(h.naam || (h.in ? 'Income' : catVan(h.cat).naam));
+    return `<li class="schuld"><span class="rij"><span class="midden"><span class="naam">${naam}</span><small>Next on ${datumTekst(dagIn(andereMaand(h.tot, 1), h.dag), { day: 'numeric', month: 'long' })}</small></span>
+      <span class="num ${h.in ? 'plus' : ''}">${h.in ? '+' : ''}${geld(h.bedrag)}</span></span><button type="button" class="kruis" data-action="stop-herhaal" data-id="${h.id}" aria-label="Stop ${naam}">×</button></li>`;
+  }).join('')}</ul>` : '<p class="uitleg">Rent, salary, subscriptions: tick “Repeat every month” when you add one, and it shows up here.</p>';
+}
 let toastTimer;
 function toast(tekst, terug) {
   const t = $('#toast');
@@ -140,6 +169,7 @@ let maand = vandaag().slice(0, 7);
 let pagina = ['uitgaven', 'schulden'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overzicht';
 let filter = '';          /* '', '_uit', '_in' of een soort */
 let alles = false;        /* transacties van alle maanden in één lijst */
+let zoek = '';
 let kant = 'geven';
 let persoon = null;       /* geopende persoon op de schuldenpagina */
 
@@ -175,9 +205,11 @@ function tekenOverzicht() {
       <p style="margin-top:14px"><button class="knop hoofd" data-action="instellingen">Set budget</button></p></section>`;
   } else {
     let tip = '';
+    /* Vaste kosten die deze maand nog komen, gaan eerst van het dagbedrag af. */
+    const komt = som(data.herhaal.filter(h => !h.in && andereMaand(h.tot, 1) === maand)), vrij = rest - komt;
     if (maand === vandaag().slice(0, 7) && rest > 0) {
       const nu = new Date(), dagen = new Date(nu.getFullYear(), nu.getMonth() + 1, 0).getDate() - nu.getDate() + 1;
-      tip = `<p class="tip">That is <strong>${geld(Math.floor(rest / dagen))}</strong> a day for ${dagen} more ${dagen === 1 ? 'day' : 'days'}.</p>`;
+      tip = `<p class="tip">${komt ? `<strong>${geld(komt)}</strong> of monthly costs still to come. ` : ''}${vrij > 0 ? `That ${komt ? 'leaves' : 'is'} <strong>${geld(Math.floor(vrij / dagen))}</strong> a day for ${dagen} more ${dagen === 1 ? 'day' : 'days'}.` : `That is ${geld(-vrij)} more than you have left.`}</p>`;
     }
     held = `<section class="kaart held"><p class="zacht">${rest < 0 ? 'Over budget' : 'Left to spend'}</p>
       <p class="groot ${rest < 0 ? 'rood' : ''}">${geld(Math.abs(rest))}</p>
@@ -201,38 +233,59 @@ function tekenOverzicht() {
     <button data-action="filter" data-cat=""><span class="zacht">Income − spending</span><b class="${inkomen < totaal ? 'rood' : ''}">${geld(inkomen - totaal)}</b></button>
     <button data-action="naar-schuld" data-kant="geven"><span class="zacht">I owe</span><b>${geld(openSom('geven'))}</b></button>
     <button data-action="naar-schuld" data-kant="krijgen"><span class="zacht">Owed to me</span><b>${geld(openSom('krijgen'))}</b></button>
-    <button data-action="cash" class="breed"><span class="zacht">Cash</span><b>${geld(data.cash)}</b></button></div>`;
+    <button data-action="cash" class="breed"><span class="zacht">Cash</span><b>${geld(cashNu())}</b></button></div>`;
   /* Zonder account staan de gegevens enkel op dit toestel: herinner na 30 dagen aan een back-up. */
   const vorige = uitOpslag(BACKUP_SLEUTEL), heeftData = !uitOpslag('mijn-budget-sessie') && data.uitgaven.length + data.inkomsten.length + data.schulden.length > 0;
   const herinner = heeftData && (!vorige || Date.now() - alsDatum(vorige) > 30 * 864e5) ? `<section class="kaart"><h2>Time for a backup</h2>
     <p class="zacht">${vorige ? `Your last backup was on ${datumTekst(vorige, { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'You have no backup yet.'} Your data is only on this device.</p>
     <p style="margin-top:12px"><button class="knop" data-action="backup">Save backup</button></p></section>` : '';
-  return maandKop() + `<div class="raster"><div class="kolom">${held}${tegels}${herinner}</div><div class="kolom">${verdeling}</div></div>` + actieBalk('nieuwe-uitgave', 'Add');
+  return maandKop() + `<div class="raster"><div class="kolom">${held}${tegels}${herinner}</div><div class="kolom">${verdeling}${tekenMaanden()}</div></div>` + actieBalk('nieuwe-uitgave', 'Add');
+}
+
+/* Zes maanden naast elkaar: open balk = inkomsten, volle balk = uitgaven. */
+function tekenMaanden() {
+  const per = [-5, -4, -3, -2, -1, 0].map(n => {
+    const m = andereMaand(maand, n), t = l => som(l.filter(u => u.datum.startsWith(m)));
+    return { m, uit: t(data.uitgaven), inn: t(data.inkomsten) };
+  });
+  if (per.filter(p => p.uit || p.inn).length < 2) return '';
+  const max = Math.max(...per.flatMap(p => [p.uit, p.inn])), nu = vandaag();
+  const vorige = andereMaand(maand, -1), tot = dagIn(vorige, Number(nu.slice(8)));
+  const toen = som(data.uitgaven.filter(u => u.datum.startsWith(vorige) && u.datum <= tot));
+  return `<section class="kaart"><h2>Month by month</h2>
+    <p class="legende zacht"><span><i class="in"></i>Income</span><span><i></i>Spending</span></p>
+    <div class="maanden">${per.map(p => {
+      const t = `${datumTekst(p.m + '-01', { month: 'long', year: 'numeric' })}: ${geld(p.inn)} income, ${geld(p.uit)} spent`;
+      return `<button data-action="naar-maand" data-maand="${p.m}" aria-label="${t}" title="${t}" ${p.m === maand ? 'aria-current="true"' : ''}><span class="balken"><i class="in" style="height:${p.inn / max * 100}%"></i><i style="height:${p.uit / max * 100}%"></i></span>${datumTekst(p.m + '-01', { month: 'short' })}<small class="num">${p.uit ? '€' + Math.round(p.uit / 100).toLocaleString('en-IE') : '–'}</small></button>`;
+    }).join('')}</div>
+    ${maand === nu.slice(0, 7) && toen ? `<p class="uitleg">By this day last month you had spent ${geld(toen)}.</p>` : ''}</section>`;
 }
 
 function tekenTransacties() {
-  const inMaand = l => alles ? l : l.filter(u => u.datum.startsWith(maand));
-  const uit = filter === '_in' ? [] : inMaand(data.uitgaven).filter(u => !filter || filter === '_uit' || u.cat === filter);
-  const inn = !filter || filter === '_in' ? inMaand(data.inkomsten).map(u => ({ ...u, in: true })) : [];
+  const z = zoek.trim().toLowerCase(), soort = u => u.cat ? catVan(u.cat).naam : 'Income';
+  const past = u => (!z || `${u.naam} ${soort(u)} ${invoer(u.bedrag)}`.toLowerCase().includes(z.replace(/(\d),(\d)/, '$1.$2'))) && (filter !== '_vast' || herhaalVan(u.id));
+  const inMaand = l => l.filter(u => (alles || u.datum.startsWith(maand)) && past(u));
+  const uit = filter === '_in' ? [] : inMaand(data.uitgaven).filter(u => !filter || filter === '_uit' || filter === '_vast' || u.cat === filter);
+  const inn = !filter || filter === '_in' || filter === '_vast' ? inMaand(data.inkomsten).map(u => ({ ...u, in: true })) : [];
   const lijst = [...uit, ...inn].sort((a, b) => b.datum.localeCompare(a.datum) || b.id.localeCompare(a.id));
   const dagen = new Map();
   for (const u of lijst) dagen.set(u.datum, [...(dagen.get(u.datum) || []), u]);
   const rij = u => {
     const c = u.in ? null : catVan(u.cat);
     return `<li><button class="rij" data-action="open-uitgave" data-id="${u.id}"><span class="stip ${u.in ? 'in' : ''}" ${c ? `style="${kleur(c)}"` : ''}></span>
-      <span class="midden"><span class="naam">${esc(u.naam || (c ? c.naam : 'Income'))}</span><small>${c ? esc(c.naam) : 'Income'}</small></span>
+      <span class="midden"><span class="naam">${esc(u.naam || (c ? c.naam : 'Income'))}</span><small>${[esc(soort(u)), herhaalVan(u.id) && 'every month', u.cash && 'cash'].filter(Boolean).join(' · ')}</small></span>
       <span class="num ${u.in ? 'plus' : ''}">${u.in ? '+' : ''}${geld(u.bedrag)}</span></button></li>`;
   };
   const inhoud = lijst.length ? [...dagen].map(([d, l]) => {
     const s = som(l.filter(u => !u.in));
     return `<div class="dag"><span>${dagNaam(d)}</span><span class="num">${s ? geld(s) + ' spent' : ''}</span></div><ul class="rijen">${l.map(rij).join('')}</ul>`;
-  }).join('') : `<div class="leeg"><h2>Nothing here yet</h2><p>${filter ? `No transactions of this kind${alles ? '' : ' this month'}.` : `Add your first expense or income${alles ? '' : ' of this month'}.`}</p></div>`;
+  }).join('') : `<div class="leeg"><h2>Nothing here yet</h2><p>${z ? 'No transactions match your search.' : filter ? `No transactions of this kind${alles ? '' : ' this month'}.` : `Add your first expense or income${alles ? '' : ' of this month'}.`}</p></div>`;
   const optie = (w, t) => `<option value="${w}" ${w === filter ? 'selected' : ''}>${esc(t)}</option>`;
   const totalen = [filter !== '_in' && `${geld(som(uit))} spent`, inn.length && `<span class="plus">+${geld(som(inn))}</span>`].filter(Boolean).join('<br>');
   return (alles ? '<header class="kop"><h1>All transactions</h1></header>' : maandKop())
-    + `<button class="knop" data-action="alle-maanden">${alles ? 'Show one month' : 'Show all months'}</button><div class="kop"><select id="filter" aria-label="Show" style="max-width:200px">${optie('', 'Everything')}${optie('_uit', 'All expenses')}${optie('_in', 'Income')}
+    + `<button class="knop" data-action="alle-maanden">${alles ? 'Show one month' : 'Show all months'}</button><input type="search" id="zoek" value="${esc(zoek)}" placeholder="Search name, category or amount" aria-label="Search transactions" autocomplete="off"><div class="kop"><select id="filter" aria-label="Show" style="max-width:200px">${optie('', 'Everything')}${optie('_uit', 'All expenses')}${optie('_in', 'Income')}${optie('_vast', 'Every month')}
     <optgroup label="Category">${data.cats.map(c => optie(c.id, c.naam)).join('')}</optgroup></select>
-    <strong class="num totalen">${totalen}</strong></div><section class="kaart">${inhoud}</section>` + actieBalk('nieuwe-uitgave', 'Add');
+    <strong class="num totalen">${totalen}</strong></div><section class="kaart" id="lijst">${inhoud}</section>` + actieBalk('nieuwe-uitgave', 'Add');
 }
 
 function schuldRij(s, bijPersoon) {
@@ -370,6 +423,7 @@ const persoonId = k => k.id || maakPersoon(k.naam).id;
 function toonType() {
   const f = $('#frmUitgave'), inn = f.elements.type.value === 'in';
   $('#catVeld').hidden = inn;
+  $('#cashLabel').textContent = inn ? 'Received in cash' : 'Paid in cash';
   $('#naamLabel').textContent = inn ? 'Where from?' : 'What for?';
   f.elements.naam.placeholder = inn ? 'For example: salary' : 'For example: pizza with friends';
 }
@@ -384,6 +438,8 @@ function openUitgave(u, inn) {
   v.bedrag.value = invoer(u?.bedrag);
   v.naam.value = u?.naam || '';
   v.datum.value = u?.datum || (maand === vandaag().slice(0, 7) ? vandaag() : maand + '-01');
+  v.cash.checked = !!u?.cash;
+  v.herhaal.checked = !!u && !!herhaalVan(u.id);
   toonType();
   fout(f, '');
   $('#dlgUitgave').showModal();
@@ -404,12 +460,17 @@ $('#frmUitgave').onsubmit = e => {
   const f = e.target, v = f.elements, bedrag = leesBedrag(v.bedrag.value);
   if (!bedrag) return fout(f, 'Enter an amount, for example 12.50.');
   if (!isDatum(v.datum.value)) return fout(f, 'Choose a date.');
-  const u = { id: bezigId || nieuwId(), bedrag, naam: v.naam.value.trim(), datum: v.datum.value };
+  const u = { id: bezigId || nieuwId(), bedrag, naam: v.naam.value.trim(), datum: v.datum.value, ...(v.cash.checked && { cash: true }) };
+  const h = herhaalVan(u.id), oud = [...data.uitgaven, ...data.inkomsten].find(x => x.id === u.id), m = u.datum.slice(0, 7);
+  data.herhaal = data.herhaal.filter(x => x !== h);
+  if (v.herhaal.checked) data.herhaal.push({ id: h?.id || u.id, in: v.type.value === 'in', bedrag, naam: u.naam, cat: v.cat.value,
+    dag: h && oud?.datum === u.datum ? h.dag : Number(u.datum.slice(8)), tot: h?.tot > m ? h.tot : m });
   data.uitgaven = data.uitgaven.filter(x => x.id !== u.id);
   data.inkomsten = data.inkomsten.filter(x => x.id !== u.id);
   if (v.type.value === 'in') data.inkomsten.push(u);
   else data.uitgaven.push({ ...u, cat: v.cat.value });
-  maand = u.datum.slice(0, 7);
+  vulHerhaal();
+  maand = m;
   $('#dlgUitgave').close();
   bewaar();
 };
@@ -470,7 +531,7 @@ $('#frmCash').onsubmit = e => {
   const f = e.target, c = leesBedrag(f.elements.cash.value);
   if (c === null) return fout(f, 'Enter an amount, for example 45.50.');
   $('#dlgCash').close();
-  metTerug('Cash updated.', () => { data.cash = c; });
+  metTerug('Cash updated.', () => { data.cash += c - cashNu(); });
 };
 
 let conceptCats = [];
@@ -732,12 +793,24 @@ addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.len
 
 /* ---------- Back-up ---------- */
 const BACKUP_SLEUTEL = 'mijn-budget-backup';
-function backup() {
+function download(naam, inhoud, type) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
-  a.download = `budget-backup-${vandaag()}.json`;
+  a.href = URL.createObjectURL(new Blob([inhoud], { type }));
+  a.download = naam;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+/* Puntkomma's, een komma in bedragen en de BOM: zo opent Excel in België het meteen goed. */
+function csv() {
+  const rijen = [...data.inkomsten.map(u => [u.datum, 'Income', '', u, 1]), ...data.uitgaven.map(u => [u.datum, 'Expense', catVan(u.cat).naam, u, -1])]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([d, t, c, u, s]) => [d, t, tekst(c), tekst(u.naam), (s * u.bedrag / 100).toFixed(2).replace('.', ','), u.cash ? 'yes' : '']);
+  /* Een naam die met = of + begint, zou Excel als formule uitvoeren. */
+  function tekst(x) { return /^[=+\-@\t]/.test(x) ? "'" + x : x; }
+  download(`dodo-budget-${vandaag()}.csv`, '\ufeff' + [['Date', 'Type', 'Category', 'Description', 'Amount', 'Cash'], ...rijen].map(r => r.map(x => `"${x.replace(/"/g, '""')}"`).join(';')).join('\r\n'), 'text/csv');
+}
+function backup() {
+  download(`budget-backup-${vandaag()}.json`, JSON.stringify(data, null, 1), 'application/json');
   /* shortcut: telt als back-up ook als je het downloaden annuleert, de browser meldt dat niet */
   try { localStorage.setItem(BACKUP_SLEUTEL, vandaag()); } catch { /* geen opslag: herinnering blijft staan */ }
   teken();
@@ -757,13 +830,24 @@ $('#backupBestand').onchange = async e => {
 /* ---------- Klikken ---------- */
 const acties = {
   maand: b => glad(() => { const d = alsDatum(maand + '-01'); d.setMonth(d.getMonth() + Number(b.dataset.stap)); maand = iso(d).slice(0, 7); teken(); $(`[data-action=maand][data-stap="${b.dataset.stap}"]`).focus(); }, b.dataset.stap > 0 ? 'vooruit' : 'terug'),
+  'naar-maand': b => glad(() => { maand = b.dataset.maand; teken(); scrollTo(0, 0); }),
+  csv,
   'alle-maanden': () => glad(() => { alles = !alles; teken(); scrollTo(0, 0); $('[data-action=alle-maanden]').focus(); }),
-  filter: b => { filter = b.dataset.cat; alles = false; naar('uitgaven'); },
+  filter: b => { filter = b.dataset.cat; alles = false; zoek = ''; naar('uitgaven'); },
   kant: b => glad(() => { kant = b.dataset.kant; teken(); }),
   'naar-schuld': b => { kant = b.dataset.kant; naar('schulden'); },
-  cash: () => { const f = $('#frmCash'); f.elements.cash.value = invoer(data.cash); fout(f, ''); $('#dlgCash').showModal(); f.elements.cash.select(); },
-  instellingen: openInst,
-  'app-instellingen': () => { $('#thema').value = document.documentElement.dataset.thema || ''; fout($('#frmApp'), ''); $('#dlgApp').showModal(); },
+  cash: () => { const f = $('#frmCash'); f.elements.cash.value = invoer(Math.max(0, cashNu())); fout(f, ''); $('#dlgCash').showModal(); f.elements.cash.select(); },
+  instellingen: () => { $('#dlgApp').close(); openInst(); },
+  'app-instellingen': () => { $('#thema').value = document.documentElement.dataset.thema || ''; fout($('#frmApp'), ''); tekenHerhaal(); $('#dlgApp').showModal(); },
+  'stop-herhaal': b => {
+    $('#dlgApp').close();
+    metTerug('This no longer repeats.', () => { data.herhaal = data.herhaal.filter(h => h.id !== b.dataset.id); });
+  },
+  'wis-alles': () => {
+    if (!confirm(uitOpslag('mijn-budget-sessie') ? 'Delete everything, also on your other devices? Save a backup first if you are not sure.' : 'Delete everything on this device? Save a backup first if you are not sure.')) return;
+    $('#dlgApp').close();
+    metTerug('All data deleted.', () => { data = leegData(); });
+  },
   scan: () => $('#bestand').click(),
   'nieuwe-uitgave': () => openUitgave(null, filter === '_in' && pagina === 'uitgaven'),
   'open-uitgave': b => { const u = data.uitgaven.find(x => x.id === b.dataset.id); openUitgave(u || data.inkomsten.find(x => x.id === b.dataset.id), !u); },
@@ -799,7 +883,7 @@ const acties = {
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-action], [data-page]');
-  if (b?.dataset.page) { if (b.dataset.page === 'uitgaven') { filter = ''; alles = false; } return naar(b.dataset.page); }
+  if (b?.dataset.page) { if (b.dataset.page === 'uitgaven') { filter = ''; alles = false; zoek = ''; } return naar(b.dataset.page); }
   if (b) return acties[b.dataset.action](b);
 });
 /* Thema geldt per toestel, dus apart van de gegevens en niet in de back-up. */
@@ -821,6 +905,14 @@ document.addEventListener('change', e => {
     if (!i.hidden) i.focus();
   }
 });
+/* Enkel de lijst opnieuw tekenen, zodat het zoekveld en het toetsenbord blijven staan. */
+document.addEventListener('input', e => {
+  if (e.target.id !== 'zoek') return;
+  zoek = e.target.value;
+  const t = document.createElement('template');
+  t.innerHTML = tekenTransacties();
+  for (const s of ['#lijst', '.totalen']) $(s).replaceWith(t.content.querySelector(s));
+});
 /* Een stuk van de balk aanwijzen licht de juiste rij uit. */
 document.addEventListener('pointerover', e => {
   const id = e.target.dataset?.licht;
@@ -834,6 +926,8 @@ function nieuweDag() {
   if (document.hidden || dag === vandaag()) return;
   if (maand === dag.slice(0, 7)) maand = vandaag().slice(0, 7);
   dag = vandaag();
+  /* Met een account gebeurt dit na de sync, zodat een elders gestopte herhaling niet terugkomt. */
+  if (!uitOpslag('mijn-budget-sessie') && vulHerhaal()) bewaar();
   teken();
 }
 document.addEventListener('visibilitychange', nieuweDag);

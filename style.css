@@ -75,9 +75,12 @@ button { cursor: pointer; }
 /* Indeling: mobiel eerst */
 main {
   max-width: 1000px; margin: 0 auto;
-  padding: calc(14px + env(safe-area-inset-top)) 16px calc(160px + env(safe-area-inset-bottom));
+  padding: 6px 16px calc(160px + env(safe-area-inset-bottom));
   display: grid; gap: 14px;
 }
+.top { max-width: 1000px; margin: 0 auto; padding: calc(8px + env(safe-area-inset-top)) 8px 0 16px; display: flex; align-items: center; gap: 10px; }
+.top img { border-radius: 8px; }
+.top .pijl { margin-left: auto; }
 .nav {
   position: fixed; inset: auto 0 0 0; z-index: 5; display: flex;
   background: var(--kaart); border-top: 1px solid var(--lijn);
@@ -146,6 +149,20 @@ main {
 .leeg p { color: var(--inkt2); margin: 6px auto 0; max-width: 34ch; }
 .leeg .knop { margin-top: 16px; }
 
+/* Maand per maand */
+.legende { display: flex; gap: 16px; font-size: .88rem; margin-top: 6px; }
+.legende span { display: flex; align-items: center; gap: 6px; }
+.legende i { width: 12px; height: 12px; border-radius: 3px; border: 2px solid var(--accent); background: var(--accent); }
+.legende .in, .balken .in { background: none; }
+.maanden { display: grid; grid-template-columns: repeat(6, 1fr); margin: 14px 0 6px; }
+.maanden button { border: 0; background: none; padding: 6px 0; border-radius: 10px; color: var(--inkt2); font-size: .84rem; min-width: 0; }
+.maanden button:hover { background: var(--spoor); }
+.maanden button[aria-current] { color: var(--inkt); font-weight: 700; background: var(--accent-zacht); }
+.maanden small { display: block; font-size: .72rem; }
+.balken { display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 96px; margin-bottom: 6px; border-bottom: 1px solid var(--lijn); }
+.balken i { width: 13px; border: 2px solid var(--accent); border-bottom: 0; background: var(--accent); border-radius: 4px 4px 0 0; }
+.balken i[style="height:0%"] { border: 0; }
+
 /* Schulden */
 .saldi { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .saldi button { text-align: left; background: var(--kaart); border: 1px solid var(--lijn); border-radius: var(--rond); padding: 14px; min-width: 0; }
@@ -180,6 +197,9 @@ dialog form { padding: 20px 18px calc(18px + env(safe-area-inset-bottom)); displ
   display: flex; align-items: center; justify-content: space-between;
 }
 .vensterkop::before { content: ""; position: absolute; top: 7px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 2px; background: var(--lijn); }
+dialog label.aanvink { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.aanvink input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+.aanvink small { display: block; color: var(--inkt2); font-weight: 400; }
 dialog label { display: grid; gap: 5px; font-size: .92rem; font-weight: 550; min-width: 0; }
 input:not([type=radio], [type=checkbox]), select {
   width: 100%; min-width: 0; min-height: 46px; padding: 0 12px; border: 1px solid var(--lijn); border-radius: 12px;
@@ -240,7 +260,8 @@ input:not([type=radio], [type=checkbox]), select {
   .nav button:hover { background: var(--spoor); }
   .nav button[aria-current] { background: var(--accent-zacht); }
   body { padding-left: 190px; }
-  main { padding: 24px 28px 60px; gap: 18px; }
+  .top { padding: 16px 20px 0 28px; }
+  main { padding: 8px 28px 60px; gap: 18px; }
   .acties { position: static; padding: 0; background: none; justify-content: flex-end; }
   .acties button { flex: none; }
   .raster { grid-template-columns: 1fr 1fr; align-items: start; }
@@ -260,8 +281,8 @@ input:not([type=radio], [type=checkbox]), select {
 .accountrij .uitleg { margin: 0; flex: 1 1 180px; }
 #accountUit, #accountIn { display: grid; gap: 14px; }
 .tekstknop { background: none; border: 0; padding: 6px 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; min-height: 44px; }
-.nav .let-op { color: var(--fout); }
-.let-op::after { content: "!"; position: absolute; margin: -26px 0 0 26px; font-weight: 800; }
+.top .let-op { color: var(--fout); }
+.let-op::after { content: "!"; position: absolute; margin: -22px 0 0 30px; font-weight: 800; }
 
 /* ---------- Animaties ---------- */
 :root { --zacht: cubic-bezier(.2, .8, .2, 1); }
