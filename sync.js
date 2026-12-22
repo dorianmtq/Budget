@@ -43,6 +43,7 @@ async function meldAan(soort, email, wachtwoord) {
   localStorage.removeItem(BASIS);
   bewaarSessie(j, email);
   syncStatus = 'wacht';
+  teken();
   return sync();
 }
 async function token() {
@@ -101,6 +102,11 @@ function samenvoegen(b, l, r) {
   const d = { versie: l.versie };
   for (const k of ['budgets', 'delen', 'vast']) d[k] = voegMap(b[k], l[k], r[k]);
   for (const k of ['cats', 'uitgaven', 'inkomsten', 'mensen', 'schulden']) d[k] = voegLijst(b[k], l[k], r[k]);
+  /* Ook hier wint een wijziging van verwijderen: een schuld houdt haar persoon. */
+  for (const s of d.schulden) {
+    const p = !d.mensen.some(x => x.id === s.persoon) && [...l.mensen, ...r.mensen].find(x => x.id === s.persoon);
+    if (p) d.mensen.push(p);
+  }
   /* Een soort heeft ofwel een vast bedrag ofwel een percentage. */
   for (const id of Object.keys(d.vast)) if (id in d.delen) zelfde(l.vast[id], d.vast[id]) ? delete d.delen[id] : delete d.vast[id];
   return schoon(d) || l;
@@ -121,15 +127,16 @@ async function sync() {
           try { await zetOnline(nieuw, online.tijd); }
           catch (e) { if (['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'NOT_FOUND', 409].includes(e.status) && poging < 4) continue; throw e; }
         }
-        localStorage.setItem(BASIS, JSON.stringify(nieuw));
+        if (!sessie) return;   /* intussen uitgelogd in een ander tabblad */
         /* Neem het samengevoegde resultaat over. Wat je intussen op dit toestel veranderde, blijft staan en gaat straks online. */
         let hier = nieuw;
         if (JSON.stringify(data) !== voor) { hier = samenvoegen(JSON.parse(voor), data, nieuw); nogEens = true; }
-        if (!zelfde(hier, data)) {
-          data = hier;
-          try { localStorage.setItem(SLEUTEL, JSON.stringify(data)); } catch { /* bewaard bij de volgende wijziging */ }
-          teken();
-        }
+        const anders = !zelfde(hier, data);
+        data = hier;
+        if (anders) teken();
+        /* Eerst de gegevens, dan pas de basis. Lukt het eerste niet, dan zou een nieuwere basis alles hier als verwijderd zien. */
+        localStorage.setItem(SLEUTEL, JSON.stringify(data));
+        localStorage.setItem(BASIS, JSON.stringify(nieuw));
         break;
       }
       syncStatus = 'ok'; laatsteSync = Date.now();
@@ -150,20 +157,27 @@ function planSync(ms = 1200) { clearTimeout(syncTimer); if (sessie) syncTimer = 
 
 /* Elke keer dat de app iets bewaart, gaat het ook online. */
 const bewaarLokaal = bewaar;
-bewaar = function () { bewaarLokaal(); planSync(); };
+bewaar = function () { const gelukt = bewaarLokaal(); planSync(); return gelukt; };
 
 addEventListener('online', () => planSync(200));
 addEventListener('focus', () => planSync(200));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) planSync(200); });
 setInterval(() => { if (!document.hidden) sync(); }, 30000);
+/* In- of uitgelogd in een ander tabblad geldt ook hier. */
+addEventListener('storage', e => { if (e.key === SESSIE) { sessie = leesJson(SESSIE); syncStatus = 'wacht'; teken(); } });
 
+/* Geeft true terug als alles online staat. Zo niet, dan blijven de gegevens op dit toestel. */
 async function logUit() {
+  const online = () => syncStatus === 'ok' && zelfde(leesJson(BASIS), data);
+  await sync();
+  if (!online()) await sync();   /* liep er al een sync, dan miste die de laatste wijziging */
   clearTimeout(syncTimer);
-  await sync().catch(() => {});
+  const veilig = online();
   sessie = null; syncStatus = 'uit';
-  for (const k of [SESSIE, BASIS, SLEUTEL]) localStorage.removeItem(k);
-  data = leegData();
-  teken(); toonSync();
+  for (const k of veilig ? [SESSIE, BASIS, SLEUTEL] : [SESSIE, BASIS]) localStorage.removeItem(k);
+  if (veilig) data = leegData();
+  teken();
+  return veilig;
 }
 
 /* ---------- Scherm ---------- */
@@ -183,6 +197,8 @@ function toonSync() {
   for (const el of document.querySelectorAll('[data-sync]')) el.textContent = syncTekst();
   const k = $('#accountKnop');
   if (k) k.textContent = sessie ? 'Account' : 'Log in or create account';
+  /* Deze twee lossen zichzelf niet op, dus toon het ook buiten de instellingen. */
+  $('.nav [data-action=app-instellingen]').classList.toggle('let-op', !!sessie && ['opnieuw', 'regels'].includes(syncStatus));
 }
 
 const FOUTEN = {
@@ -231,7 +247,7 @@ $('#frmAccount').onsubmit = async e => {
   try {
     await meldAan(f.elements.soort.value, email, ww);
     for (const d of document.querySelectorAll('dialog[open]')) d.close();
-    toast(f.elements.soort.value === 'nieuw' ? 'Account created. Log in with it on your other devices.' : 'Logged in. Your data is synced.');
+    toast(syncStatus !== 'ok' ? 'Logged in. ' + syncTekst() : f.elements.soort.value === 'nieuw' ? 'Account created. Log in with it on your other devices.' : 'Logged in. Your data is synced.');
   } catch (err) { fout(f, foutTekst(err)); }
   finally { k.disabled = false; }
 };
@@ -241,13 +257,12 @@ Object.assign(acties, {
   vergeten: async () => {
     const f = $('#frmAccount'), email = f.elements.email.value.trim();
     if (!email) return fout(f, 'Enter your email address first, then tap "Forgot password?" again.');
-    try { await wachtwoordVergeten(email); fout(f, ''); toast('If this email has an account, you will get an email to choose a new password.'); }
+    try { await wachtwoordVergeten(email); fout(f, ''); $('#accountUitleg').textContent = 'If this email has an account, you will get an email to choose a new password.'; }
     catch (err) { fout(f, foutTekst(err)); }
   },
   uitloggen: async () => {
     for (const d of document.querySelectorAll('dialog[open]')) d.close();
-    await logUit();
-    toast('Logged out. Your data is safe in your account.');
+    toast(await logUit() ? 'Logged out. Your data is safe in your account.' : 'Logged out. Your last changes are not online yet, so your data stays on this device.');
   },
   'account-later': () => { localStorage.setItem('mijn-budget-geen-account', '1'); teken(); },
 });
@@ -256,7 +271,7 @@ Object.assign(acties, {
 const tekenZonderAccount = teken;
 teken = function () {
   tekenZonderAccount();
-  if (!sessie && klaarVoorCloud() && pagina === 'overzicht' && !localStorage.getItem('mijn-budget-geen-account')) {
+  if (!sessie && klaarVoorCloud() && pagina === 'overzicht' && !uitOpslag('mijn-budget-geen-account')) {
     $('#main').insertAdjacentHTML('beforeend', `<section class="kaart uitnodiging"><h2>Same budget on your phone and PC</h2>
       <p class="uitleg">Create a free account and log in on each device. Everything stays in sync.</p>
       <div class="knoppen links"><button class="knop hoofd" data-action="account">Create account or log in</button><button class="knop" data-action="account-later">Not now</button></div></section>`);
@@ -264,5 +279,7 @@ teken = function () {
   toonSync();
 };
 
+/* Zonder geldige gegevens op dit toestel zou alles hier verwijderd lijken, en dan ook online verdwijnen. */
+if (sessie && !schoon(leesJson(SLEUTEL))) localStorage.removeItem(BASIS);
 teken();
 if (sessie) sync();

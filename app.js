@@ -63,16 +63,20 @@ function laad() {
 let data = laad();
 function bewaar() {
   $('#toast').textContent = '';
+  let gelukt = true;
   try { localStorage.setItem(SLEUTEL, JSON.stringify(data)); }
-  catch { toast('Could not save. Your browser storage is full or blocked.'); }
+  catch { gelukt = false; toast('Could not save. Your browser storage is full or blocked.'); }
   teken();
+  return gelukt;
 }
-/* Voert een wijziging uit die je meteen ongedaan kunt maken. */
+const uitOpslag = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+/* Voert een wijziging uit die je meteen ongedaan kunt maken. Undo draait enkel die wijziging terug,
+   zodat wat intussen van een ander toestel binnenkwam blijft staan. */
 function metTerug(tekst, doe) {
   const oud = JSON.stringify(data);
   doe();
-  bewaar();
-  toast(tekst, () => { data = JSON.parse(oud); bewaar(); });
+  const nieuw = JSON.stringify(data);
+  if (bewaar()) toast(tekst, () => { data = samenvoegen(JSON.parse(nieuw), JSON.parse(oud), data); bewaar(); });
 }
 
 /* ---------- Hulpjes ---------- */
@@ -195,8 +199,8 @@ function tekenOverzicht() {
     <button data-action="filter" data-cat=""><span class="zacht">Income − spending</span><b class="${inkomen < totaal ? 'rood' : ''}">${geld(inkomen - totaal)}</b></button>
     <button data-action="naar-schuld" data-kant="geven"><span class="zacht">I owe</span><b>${geld(openSom('geven'))}</b></button>
     <button data-action="naar-schuld" data-kant="krijgen"><span class="zacht">Owed to me</span><b>${geld(openSom('krijgen'))}</b></button></div>`;
-  /* Gegevens staan enkel op dit toestel: herinner na 30 dagen aan een back-up. */
-  const vorige = laatsteBackup(), heeftData = data.uitgaven.length + data.inkomsten.length + data.schulden.length > 0;
+  /* Zonder account staan de gegevens enkel op dit toestel: herinner na 30 dagen aan een back-up. */
+  const vorige = uitOpslag(BACKUP_SLEUTEL), heeftData = !uitOpslag('mijn-budget-sessie') && data.uitgaven.length + data.inkomsten.length + data.schulden.length > 0;
   const herinner = heeftData && (!vorige || Date.now() - alsDatum(vorige) > 30 * 864e5) ? `<section class="kaart"><h2>Time for a backup</h2>
     <p class="zacht">${vorige ? `Your last backup was on ${datumTekst(vorige, { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'You have no backup yet.'} Your data is only on this device.</p>
     <p style="margin-top:12px"><button class="knop" data-action="backup">Save backup</button></p></section>` : '';
@@ -269,7 +273,43 @@ function tekenPersoon() {
     ${schuldLijst(data.schulden.filter(s => s.persoon === persoon), `<div class="leeg"><h2>No open debts</h2><p>Add one with the button below.</p></div>`, true)}` + actieBalk('nieuwe-schuld', 'Debt');
 }
 
-function naar(p) { pagina = p; persoon = null; history.replaceState(null, '', '#' + p); teken(); scrollTo(0, 0); }
+/* ---------- Animaties ---------- */
+const rustig = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/* Wisselt van scherm met een korte overgang. richting: 'vooruit', 'terug' of niets (vervagen). */
+function glad(doe, richting = '') {
+  const klaar = () => {
+    doe();
+    const m = $('#main');
+    m.classList.remove('nieuw'); void m.offsetWidth; m.classList.add('nieuw');
+    clearTimeout(glad.t); glad.t = setTimeout(() => m.classList.remove('nieuw'), 900);
+  };
+  if (!document.startViewTransition || rustig() || document.hidden) return klaar();
+  document.documentElement.dataset.richting = richting;
+  document.startViewTransition(klaar).finished.finally(() => delete document.documentElement.dataset.richting);
+}
+/* Vensters schuiven weg in plaats van in één keer te verdwijnen. Intussen reageren ze niet meer, anders bewaart dubbel tikken twee keer. */
+{
+  const sluit = HTMLDialogElement.prototype.close, toon = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.close = function (v) {
+    if (!this.open || rustig() || this.classList.contains('dicht')) return sluit.call(this, v);
+    const id = this.sluitId = (this.sluitId || 0) + 1;
+    this.classList.add('dicht');
+    this.inert = true;
+    const af = () => { if (this.sluitId !== id) return; this.sluitId++; this.inert = false; this.classList.remove('dicht'); if (this.open) sluit.call(this, v); };
+    this.addEventListener('animationend', e => e.target === this && af(), { once: true });
+    setTimeout(af, 260);
+  };
+  HTMLDialogElement.prototype.showModal = function () {
+    if (this.classList.contains('dicht')) { this.sluitId++; this.inert = false; this.classList.remove('dicht'); sluit.call(this); }
+    return toon.call(this);
+  };
+}
+
+function naar(p) {
+  const volgorde = ['overzicht', 'uitgaven', 'schulden'], van = volgorde.indexOf(pagina), na = volgorde.indexOf(p);
+  if (p === pagina && !persoon) return teken();
+  glad(() => { pagina = p; persoon = null; history.replaceState(null, '', '#' + p); teken(); scrollTo(0, 0); }, na > van ? 'vooruit' : na < van ? 'terug' : '');
+}
 
 /* ---------- Vensters ---------- */
 let bezigId = null;
@@ -382,7 +422,8 @@ $('#frmPersoon').onsubmit = e => {
   const f = e.target, naam = f.elements.naam.value.trim();
   if (!naam) return fout(f, 'Enter a name.');
   if (data.mensen.some(p => p.id !== bezigId && p.naam.toLowerCase() === naam.toLowerCase())) return fout(f, 'You already have someone with that name.');
-  if (bezigId) data.mensen.find(p => p.id === bezigId).naam = naam;
+  const p = data.mensen.find(x => x.id === bezigId);
+  if (p) p.naam = naam;
   else maakPersoon(naam);
   $('#dlgPersoon').close();
   bewaar();
@@ -474,7 +515,8 @@ $('#frmInst').onsubmit = e => {
 /* ---------- Screenshot ---------- */
 let scanNr = 0, vondsten = [], scanTekst = '', fotoUrls = [];
 const scanDoel = () => $('#frmScan').elements.doel.value;
-const isDubbel = v => (v.inkomst ? data.inkomsten : data.uitgaven).some(u => u.bedrag === v.bedrag && u.datum === v.datum && kern(u.naam) === kern(v.naam));
+const zelfdePost = (a, b) => a.bedrag === b.bedrag && a.datum === b.datum && kern(a.naam) === kern(b.naam);
+const isDubbel = v => (v.inkomst ? data.inkomsten : data.uitgaven).some(u => zelfdePost(u, v));
 
 async function startScan(bestanden) {
   bestanden = [...bestanden].filter(b => b.type.startsWith('image/'));
@@ -500,7 +542,10 @@ async function startScan(bestanden) {
       const rijen = await leesAfbeelding(b, p => meld(bestanden.length > 1 ? `Reading screenshot ${i + 1} of ${bestanden.length}` : 'Reading screenshot', (i + p) / bestanden.length));
       if (nr !== scanNr) return;
       scanTekst += rijen.join('\n') + '\n';
-      gevonden.push(...vindUitgaven(rijen, vandaag()));
+      const nieuw = vindUitgaven(rijen, vandaag());
+      /* Wie scrolt en meerdere screenshots neemt, heeft dezelfde betaling vaak twee keer in beeld. */
+      for (const v of nieuw) v.dubbel = gevonden.some(g => !g.inkomst === !v.inkomst && zelfdePost(g, v));
+      gevonden.push(...nieuw);
     }
   } catch (err) {
     if (nr !== scanNr) return;
@@ -539,10 +584,12 @@ function tekenScan() {
       naam = w.nota;
       aan = vondsten.length === 1 || !!(w.id || w.naam);
       merk = '';
+      if (v.dubbel) { aan = false; merk = 'Also in an earlier screenshot.'; }
       rest = `<select data-v="kant" aria-label="Direction"><option value="geven" ${kant === 'geven' ? 'selected' : ''}>I owe them</option><option value="krijgen" ${kant === 'krijgen' ? 'selected' : ''}>They owe me</option></select>
         <div class="persoonveld">${persoonVeld(w.id, w.naam)}</div>`;
     } else {
       const c = raadSoort(v.naam, data.uitgaven), cat = v.inkomst ? '_in' : data.cats.some(x => x.id === c) ? c : 'overig';
+      if (v.dubbel) { aan = false; merk = 'Also in an earlier screenshot.'; }
       if (isDubbel(v)) { aan = false; merk = 'You already have this one.'; }
       rest = `<select data-v="cat" aria-label="Category"><option value="_in" ${cat === '_in' ? 'selected' : ''}>Income</option><optgroup label="Expense">${catOpties(cat)}</optgroup></select>${datum(v)}`;
     }
@@ -598,7 +645,6 @@ addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.len
 
 /* ---------- Back-up ---------- */
 const BACKUP_SLEUTEL = 'mijn-budget-backup';
-function laatsteBackup() { try { return localStorage.getItem(BACKUP_SLEUTEL) || ''; } catch { return ''; } }
 function backup() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
@@ -614,21 +660,21 @@ $('#backupBestand').onchange = async e => {
   if (!b) return;
   let d = null;
   try { d = schoon(JSON.parse(await b.text())); } catch { /* hieronder gemeld */ }
-  if (!d) return fout($('#frmInst'), 'This file is not a backup from this app.');
+  if (!d) return fout($('#frmApp'), 'This file is not a backup from this app.');
   filter = '';
-  $('#dlgInst').close();
+  $('#dlgApp').close();
   try { localStorage.setItem(BACKUP_SLEUTEL, vandaag()); } catch { /* geen opslag */ }
   metTerug('Backup restored.', () => { data = d; });
 };
 
 /* ---------- Klikken ---------- */
 const acties = {
-  maand: b => { const d = alsDatum(maand + '-01'); d.setMonth(d.getMonth() + Number(b.dataset.stap)); maand = iso(d).slice(0, 7); teken(); },
+  maand: b => glad(() => { const d = alsDatum(maand + '-01'); d.setMonth(d.getMonth() + Number(b.dataset.stap)); maand = iso(d).slice(0, 7); teken(); $(`[data-action=maand][data-stap="${b.dataset.stap}"]`).focus(); }, b.dataset.stap > 0 ? 'vooruit' : 'terug'),
   filter: b => { filter = b.dataset.cat; naar('uitgaven'); },
-  kant: b => { kant = b.dataset.kant; teken(); },
+  kant: b => glad(() => { kant = b.dataset.kant; teken(); }),
   'naar-schuld': b => { kant = b.dataset.kant; naar('schulden'); },
   instellingen: openInst,
-  'app-instellingen': () => { $('#thema').value = document.documentElement.dataset.thema || ''; $('#dlgApp').showModal(); },
+  'app-instellingen': () => { $('#thema').value = document.documentElement.dataset.thema || ''; fout($('#frmApp'), ''); $('#dlgApp').showModal(); },
   scan: () => $('#bestand').click(),
   'nieuwe-uitgave': () => openUitgave(null, filter === '_in' && pagina === 'uitgaven'),
   'open-uitgave': b => { const u = data.uitgaven.find(x => x.id === b.dataset.id); openUitgave(u || data.inkomsten.find(x => x.id === b.dataset.id), !u); },
@@ -636,8 +682,8 @@ const acties = {
   'open-schuld': b => openSchuld(data.schulden.find(s => s.id === b.dataset.id)),
   'nieuwe-persoon': () => openPersoon(),
   'open-persoon': () => openPersoon(data.mensen.find(p => p.id === persoon)),
-  persoon: b => { persoon = b.dataset.id; teken(); scrollTo(0, 0); },
-  'persoon-dicht': () => { persoon = null; teken(); },
+  persoon: b => glad(() => { persoon = b.dataset.id; teken(); scrollTo(0, 0); }, 'vooruit'),
+  'persoon-dicht': () => glad(() => { persoon = null; teken(); }, 'terug'),
   'alles-klaar': () => metTerug(`Everything with ${naamVan(persoon)} is settled.`, () => data.schulden.forEach(s => { if (s.persoon === persoon) s.klaar = true; })),
   vink: b => {
     const s = data.schulden.find(x => x.id === b.dataset.id);
@@ -679,7 +725,7 @@ function zetThema(t) {
 zetThema(document.documentElement.dataset.thema || '');
 document.addEventListener('change', e => {
   if (e.target.id === 'thema') zetThema(e.target.value);
-  if (e.target.id === 'filter') { filter = e.target.value; teken(); }
+  if (e.target.id === 'filter') { filter = e.target.value; teken(); $('#filter').focus(); }
   if (e.target.matches('[data-persoon]')) {
     const i = e.target.parentElement.querySelector('[data-persoon-naam]');
     i.hidden = e.target.value !== '_nieuw';
@@ -693,8 +739,21 @@ document.addEventListener('pointerover', e => {
 });
 addEventListener('storage', e => { if (e.key === SLEUTEL) { data = laad(); teken(); } });
 
+/* Op een gsm blijft de app dagen open staan: ga op een nieuwe dag mee, ook naar de nieuwe maand. */
+let dag = vandaag();
+function nieuweDag() {
+  if (document.hidden || dag === vandaag()) return;
+  if (maand === dag.slice(0, 7)) maand = vandaag().slice(0, 7);
+  dag = vandaag();
+  teken();
+}
+document.addEventListener('visibilitychange', nieuweDag);
+setInterval(nieuweDag, 60000);
+
 /* ---------- Start ---------- */
 teken();
+$('#main').classList.add('nieuw');
+glad.t = setTimeout(() => $('#main').classList.remove('nieuw'), 900);
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(console.error);
 

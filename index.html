@@ -95,7 +95,7 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
   </form>
 </dialog>
 
-<!-- Budget and settings -->
+<!-- Budget -->
 <dialog id="dlgInst" aria-labelledby="titelInst">
   <form id="frmInst" novalidate>
     <h2 id="titelInst">Budget</h2>
@@ -111,21 +111,14 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
       <button type="button" data-action="sluit">Cancel</button>
       <button class="hoofd">Save</button>
     </div>
-    <details>
-      <summary>Back up or move your data</summary>
-      <p class="uitleg">Your data is stored on this device only. Save a backup now and then, or use one to move everything to another device.</p>
-      <div class="knoppen links">
-        <button type="button" data-action="backup">Save backup</button>
-        <button type="button" data-action="herstel">Restore backup</button>
-      </div>
-    </details>
   </form>
 </dialog>
 
 <!-- Settings -->
 <dialog id="dlgApp" aria-labelledby="titelApp">
-  <form novalidate>
+  <form id="frmApp" novalidate>
     <h2 id="titelApp">Settings</h2>
+    <div class="accountrij"><p class="uitleg" data-sync></p><button type="button" class="knop" id="accountKnop" data-action="account">Account</button></div>
     <label>Colours<select id="thema">
       <option value="">Same as this device</option>
       <option value="licht">Light</option>
@@ -133,8 +126,49 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
       <option value="blauw">Blue</option>
       <option value="roze">Pink</option>
     </select></label>
+    <details>
+      <summary>Back up or move your data</summary>
+      <p class="uitleg">Save a backup now and then, or use one to move everything to another device. With an account, your devices stay the same by themselves.</p>
+      <div class="knoppen links">
+        <button type="button" data-action="backup">Save backup</button>
+        <button type="button" data-action="herstel">Restore backup</button>
+      </div>
+    </details>
+    <p class="fout" role="alert"></p>
     <div class="knoppen">
       <button type="button" class="hoofd" data-action="sluit">Done</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Account -->
+<dialog id="dlgAccount" aria-labelledby="titelAccount">
+  <form id="frmAccount" novalidate>
+    <h2 id="titelAccount">Account</h2>
+    <div id="accountUit">
+      <fieldset class="keuze">
+        <legend class="sr">What do you want to do?</legend>
+        <label><input type="radio" name="soort" value="in"><span>Log in</span></label>
+        <label><input type="radio" name="soort" value="nieuw"><span>Create account</span></label>
+      </fieldset>
+      <p class="uitleg" id="accountUitleg" role="status"></p>
+      <label>Email<input name="email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false"></label>
+      <label>Password<input name="wachtwoord" type="password" autocomplete="current-password" minlength="6"></label>
+      <p><button type="button" class="tekstknop" id="vergeten" data-action="vergeten">Forgot password?</button></p>
+    </div>
+    <div id="accountIn" hidden>
+      <p>Logged in as <b id="accountEmail"></b></p>
+      <p class="uitleg" data-sync></p>
+      <div class="knoppen links">
+        <button type="button" data-action="sync-nu">Sync now</button>
+        <button type="button" data-action="uitloggen">Log out</button>
+      </div>
+      <p class="uitleg">Log in with the same email and password on your other devices to see the same budget.</p>
+    </div>
+    <p class="fout" role="alert"></p>
+    <div class="knoppen">
+      <button type="button" data-action="sluit">Close</button>
+      <button class="hoofd" id="accountHoofd">Log in</button>
     </div>
   </form>
 </dialog>
@@ -161,5 +195,6 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
 
 <script src="herkenning.js"></script>
 <script src="app.js"></script>
+<script src="sync.js"></script>
 </body>
 </html>
