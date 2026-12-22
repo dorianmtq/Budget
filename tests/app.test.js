@@ -721,6 +721,24 @@ test('saldo: een toestel met een oude versie wist saldo en jaarlijkse kosten nie
   assert.deepEqual((await namen(nieuw)).sort(), ['Brood', 'Huur']);
   assert.equal(JSON.parse(cloud.doc).spaar, 8000);
 });
+test('saldo: een oud toestel dat zelf bijwerkt wist saldo en vaste kosten van de andere niet', async () => {
+  const kaal = t => { const d = JSON.parse(t); for (const k of ['bank', 'spaar', 'herhaal', 'munt']) delete d[k]; return JSON.stringify({ ...d, versie: 2 }); };
+  const a = await toestel({ voor: op('2026-12-21T12:00:00'), data: { ...gegevens(uitgave('a', 'Pizza')), herhaal: [huur] } }), b = await toestel({ voor: op('2026-12-21T12:00:00') });
+  await login(a); await zetSaldo(a, 'bank', '500'); await zetSaldo(a, 'spaar', '80'); await nuSync(a); await login(b);
+  /* Toestel b had nog een versie zonder saldo's open, en zette daarmee iets online. Nu opent het de nieuwe app. */
+  await b.goto(url + 'manifest.webmanifest');
+  const oud = kaal(cloud.doc); cloud.doc = oud; cloud.versie++;
+  await b.evaluate(d => { for (const k of ['mijn-budget-v1', 'mijn-budget-basis']) localStorage.setItem(k, d); }, oud);
+  await b.goto(url); await nuSync(b);
+  await b.evaluate(u => { data.uitgaven.push(u); bewaar(); return sync(); }, uitgave('b', 'Brood'));
+  await nuSync(a); await nuSync(b);
+  for (const p of [a, b]) assert.deepEqual([await saldo(p, 'bank'), await saldo(p, 'spaar'), await p.evaluate(() => data.herhaal.length), await namen(p)], ['€500.00', '€80.00', 1, ['Brood', 'Pizza']]);
+  const v = cloud.versie; await nuSync(a); await nuSync(b);
+  assert.equal(cloud.versie, v);
+  /* Zelf op nul zetten komt wel overal aan. */
+  await zetSaldo(a, 'spaar', '0'); await nuSync(a); await nuSync(b);
+  assert.equal(await saldo(b, 'spaar'), '€0.00');
+});
 test('saldo: een verouderde app overschrijft geen gegevens van een nieuwere', async () => {
   const p = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
   await login(p);
