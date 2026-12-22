@@ -309,6 +309,38 @@ function glad(doe, richting = '') {
   };
 }
 
+/* Elk venster krijgt een kruisje, en op een gsm sluit het ook door het naar beneden te trekken. Allebei werken als Cancel. */
+for (const d of document.querySelectorAll('dialog')) {
+  const titel = d.querySelector('h2'), kop = document.createElement('div');
+  kop.className = 'vensterkop';
+  titel.replaceWith(kop);
+  kop.append(titel);
+  kop.insertAdjacentHTML('beforeend', '<button type="button" class="pijl" data-action="sluit" aria-label="Close"><svg class="icoon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>');
+  let start = null, trekt = false;
+  const terug = () => { if (trekt) { d.style.transition = 'transform .2s'; d.style.transform = ''; } start = null; trekt = false; };
+  d.addEventListener('touchstart', e => {
+    start = e.touches.length === 1 && d.scrollTop <= 0 && innerWidth < 760 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp } : null;
+  }, { passive: true });
+  d.addEventListener('touchmove', e => {
+    if (!start) return;
+    const dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
+    if (!trekt) {
+      if (Math.hypot(dx, dy) < 8) return;
+      if (dy < Math.abs(dx)) { start = null; return; }   /* omhoog of opzij: gewoon scrollen */
+      trekt = true;
+    }
+    e.preventDefault();
+    d.style.transition = 'none';
+    d.style.transform = `translateY(${Math.max(0, dy)}px)`;
+  }, { passive: false });
+  d.addEventListener('touchend', e => {
+    const dy = trekt ? e.changedTouches[0].clientY - start.y : 0;
+    if (dy > 120 || dy > 40 && dy / (e.timeStamp - start.t) > .5) { start = null; trekt = false; d.close(); } else terug();
+  });
+  d.addEventListener('touchcancel', terug);
+  d.addEventListener('close', () => { d.style.transform = d.style.transition = ''; });
+}
+
 function naar(p) {
   const volgorde = ['overzicht', 'uitgaven', 'schulden'], van = volgorde.indexOf(pagina), na = volgorde.indexOf(p);
   if (p === pagina && !persoon) return teken();

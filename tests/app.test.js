@@ -360,3 +360,46 @@ test('cash: komt mee naar een toestel dat nog van de vorige versie komt', async 
   await pc.evaluate(() => { const b = JSON.parse(localStorage.getItem(BASIS)); delete b.cash; localStorage.setItem(BASIS, JSON.stringify(b)); return sync(); });
   assert.equal(await pc.evaluate(() => data.cash), 4550);
 });
+
+/* ---------- Vensters sluiten ---------- */
+test('venster: elk venster heeft een kruisje rechtsboven dat het sluit', async () => {
+  const p = await toestel();
+  for (const id of await p.$$eval('dialog', l => l.map(d => d.id))) {
+    await p.evaluate(i => document.getElementById(i).showModal(), id);
+    await p.click(`#${id} [aria-label=Close]`);
+    assert.equal(await p.locator('dialog[open]').count(), 0, id);
+  }
+});
+test('venster: het kruisje blijft in beeld na scrollen en het toetsenbord springt niet open', async () => {
+  const p = await toestel({ opties: { viewport: { width: 390, height: 600 } } });
+  await p.click('.nav >> text=Budget');
+  assert.equal(await p.evaluate(() => document.activeElement.matches('input')), false);
+  await p.evaluate(() => { const d = document.querySelector('#dlgInst'); d.scrollTop = d.scrollHeight; });
+  await p.click('#dlgInst [aria-label=Close]', { timeout: 2000 });
+  assert.equal(await p.locator('dialog[open]').count(), 0);
+});
+test('venster: naar beneden trekken sluit, een klein stukje of midden in de lijst niet', async () => {
+  const p = await toestel({ opties: { viewport: { width: 390, height: 600 }, hasTouch: true, reducedMotion: 'no-preference' } });
+  const cdp = await p.context().newCDPSession(p);
+  const trek = async (van, naar) => {
+    const t = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 150, y }] });
+    await t('touchStart', van);
+    for (let i = 1; i <= 8; i++) { await t('touchMove', van + (naar - van) * i / 8); await p.waitForTimeout(20); }
+    await p.waitForTimeout(150);
+    await t('touchEnd');
+    await p.waitForTimeout(500);
+  };
+  const open = () => p.locator('dialog[open]').count();
+  await p.click('.nav >> text=Budget');
+  await p.waitForTimeout(400);
+  await trek(90, 130);
+  assert.equal(await open(), 1, 'klein stukje');
+  await p.evaluate(() => { document.querySelector('#dlgInst').scrollTop = 200; });
+  await trek(300, 450);
+  assert.equal(await open(), 1, 'midden in de lijst');
+  await p.evaluate(() => { document.querySelector('#dlgInst').scrollTop = 0; });
+  await trek(90, 400);
+  assert.equal(await open(), 0, 'ver genoeg');
+  await p.click('.nav >> text=Budget');
+  assert.equal(await p.evaluate(() => document.querySelector('#dlgInst').style.transform), '');
+});
