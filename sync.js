@@ -63,11 +63,11 @@ const docUrl = () => `https://firestore.googleapis.com/v1/projects/${CLOUD.proje
 function vulAan(r) {
   const nu = leegData(), basis = leesJson(BASIS);
   if (r?.versie > nu.versie) throw new CloudFout('VEROUDERD');
-  if (!r || !basis || r.versie === nu.versie) return r;
+  if (!r || !basis) return r;
   const uit = { ...r };
   for (const k of Object.keys(nu)) {
     if (!(k in r)) uit[k] = basis[k];
-    else if (Array.isArray(r[k]) && Array.isArray(basis[k])) uit[k] = r[k].map(x => ({ ...basis[k].find(y => y.id === x.id), ...x }));
+    else if (r.versie !== nu.versie && Array.isArray(r[k]) && Array.isArray(basis[k])) uit[k] = r[k].map(x => ({ ...basis[k].find(y => y.id === x.id), ...x }));
   }
   return uit;
 }
@@ -75,7 +75,9 @@ async function haalOnline() {
   try {
     const j = await vraag(docUrl(), { headers: { Authorization: 'Bearer ' + await token() } });
     const r = JSON.parse(j.fields?.data?.stringValue || 'null');
-    return { d: schoon(vulAan(r)), tijd: j.updateTime, oud: r?.versie !== leegData().versie };
+    /* Voor versie 3 kon een leeg saldo ook betekenen dat een nog ouder toestel het had weggelaten. */
+    if (r?.versie < 3) for (const k of ['bank', 'spaar']) if (!r[k]) delete r[k];
+    return { d: schoon(vulAan(r)), tijd: j.updateTime, oud: r?.versie !== leegData().versie, mist: r ? Object.keys(leegData()).filter(k => !(k in r)) : [] };
   } catch (e) {
     if (e.status === 'NOT_FOUND' || e.status === 404) return { d: null, tijd: null };
     throw e;
@@ -136,8 +138,10 @@ async function sync() {
         const online = await haalOnline(), basis = leesJson(BASIS);
         const voor = JSON.stringify(data);
         const nieuw = online.d ? samenvoegen(basis, data, online.d) : data;
-        if (online.oud || !zelfde(nieuw, online.d)) {
-          try { await zetOnline(nieuw, online.tijd); }
+        /* Ontbreekt een veld online en kennen we het hier ook niet, laat het dan weg. Als 0 online gezet zou het echte saldo op een ander toestel verdwijnen. */
+        const mist = online.mist || [], leeg = leegData(), onbekend = mist.filter(k => zelfde(nieuw[k], leeg[k]));
+        if (online.oud || onbekend.length < mist.length || !zelfde(nieuw, online.d)) {
+          try { await zetOnline(Object.fromEntries(Object.entries(nieuw).filter(([k]) => !onbekend.includes(k))), online.tijd); }
           catch (e) { if (['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'NOT_FOUND', 409].includes(e.status) && poging < 4) continue; throw e; }
         }
         if (!sessie) return;   /* intussen uitgelogd in een ander tabblad */
