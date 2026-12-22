@@ -578,3 +578,24 @@ test('rekening: saldo komt mee naar een ander toestel', async () => {
   await nuSync(een); await nuSync(twee);
   assert.deepEqual([await saldo(twee, 'bank'), await saldo(twee, 'spaar')], ['€500.00', '€80.00']);
 });
+test('telefoon: geen code die iPhones van voor iOS 16.4 niet kunnen lezen', () => {
+  for (const f of ['app.js', 'herkenning.js', 'sync.js', 'sw.js']) assert.doesNotMatch(lees(f), /\(\?<[!=]/, f);
+});
+test('telefoon: kan de app niet starten, dan staat er waarom', async () => {
+  const p = await toestel({ voor: p => p.route('**/app.js', r => r.fulfill({ contentType: 'text/javascript', body: 'const = 1;' })) }).catch(() => null) || contexten.at(-1).pages()[0];
+  assert.match(await p.textContent('#main'), /could not start.*SyntaxError/s);
+});
+test('balk: de bel volgt je vinger en opent het scherm waar je loslaat', async () => {
+  const p = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
+  const plek = () => p.evaluate(() => Number($('.nav').style.getPropertyValue('--plek')));
+  const x = n => p.$$eval('.nav button', (l, n) => { const r = l[n].getBoundingClientRect(); return r.x + r.width / 2; }, n);
+  const y = await p.$eval('.nav', n => n.getBoundingClientRect().y + 30);
+  const sleep = async (van, naar) => { await p.mouse.move(await x(van), y); await p.mouse.down(); await p.mouse.move((await x(van) + await x(naar)) / 2, y, { steps: 4 }); const onderweg = await plek(); await p.mouse.move(await x(naar), y, { steps: 4 }); await p.mouse.up(); return onderweg; };
+  assert.equal(await plek(), 0);
+  assert.ok(Math.abs(await sleep(0, 2) - 1) < .1);
+  await p.locator('h1', { hasText: 'Debts' }).waitFor();
+  assert.equal(await plek(), 2);
+  await sleep(2, 3);
+  await p.locator('#dlgInst[open]').waitFor();
+  assert.equal(await plek(), 2);
+});

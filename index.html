@@ -15,7 +15,9 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="style.css">
 <script>/* Thema meteen zetten, zodat de app niet eerst in de verkeerde kleur flitst. */
-try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.documentElement.dataset.thema = t; } catch {}</script>
+try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.documentElement.dataset.thema = t; } catch {}
+/* Lukt starten niet, toon dan waarom in plaats van een leeg scherm. */
+addEventListener('error', e => { const m = document.getElementById('main'); if (e.message && m && !m.textContent) m.textContent = 'Dodo Budget could not start. Update your phone or browser and try again. Your data is still there. (' + e.message + ')'; });</script>
 </head>
 <body>
 

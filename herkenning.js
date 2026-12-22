@@ -110,15 +110,17 @@ function vindDatum(t, nu) {
 }
 
 /* ---------- Bedragen ---------- */
-const RE_BEDRAG = /([-+–—−]?)\s*(?:€|EUR)?\s*([-+–—−]?)\s*(?<![\d.,:])(\d{1,3}(?:[.,]\d{3})+|\d{1,6})\s?[.,]\s?(\d{2})(?![\d:%]|[.,]\d)\s*(?:€|EUR)?/gi;
+const RE_BEDRAG = /([-+–—−]?)\s*(?:€|EUR)?\s*([-+–—−]?)\s*(\d{1,3}(?:[.,]\d{3})+|\d{1,6})\s?[.,]\s?(\d{2})(?![\d:%]|[.,]\d)\s*(?:€|EUR)?/gi;
 const RE_ROND = /([-+–—−]?)\s*(?:€|EUR)\s*([-+–—−]?)\s*(\d{1,6})(?![\d.,:%])()/gi;
 
-const RE_ROND_NA = /([-+–—−]?)()\s*(?<![\d.,:])(\d{1,6})()\s*(?:\u20ac|euro?\b)/gi;
+const RE_ROND_NA = /([-+–—−]?)()\s*(\d{1,6})()\s*(?:\u20ac|euro?\b)/gi;
 
 function vindBedragen(t) {
-  let l = [...t.matchAll(RE_BEDRAG)];
-  if (!l.length) l = [...t.matchAll(RE_ROND)];
-  if (!l.length) l = [...t.matchAll(RE_ROND_NA)];
+  /* Niet midden in een langer getal beginnen. Geen lookbehind: iPhones van voor iOS 16.4 kennen dat niet. */
+  const zoek = re => [...t.matchAll(re)].filter(m => !/^\d/.test(m[0]) || !/[\d.,:]/.test(t[m.index - 1] || ''));
+  let l = zoek(RE_BEDRAG);
+  if (!l.length) l = zoek(RE_ROND);
+  if (!l.length) l = zoek(RE_ROND_NA);
   return l.map(m => ({ bedrag: Number(m[3].replace(/[.,]/g, '')) * 100 + Number(m[4] || 0), teken: /\+/.test(m[1] + m[2]) ? '+' : m[1] + m[2] ? '-' : '', hit: m[0] })).filter(b => b.bedrag > 0);
 }
 
