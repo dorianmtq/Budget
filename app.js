@@ -13,7 +13,7 @@ const STANDAARD_CATS = [
   { id: 'overig', naam: 'Other', kleur: 0 },
 ];
 /* delen = grens in procent van het budget, vast = grens in centen. Een soort heeft er hoogstens een van de twee. */
-const leegData = () => ({ versie: 2, budgets: {}, delen: {}, vast: {}, cats: structuredClone(STANDAARD_CATS), uitgaven: [], inkomsten: [], mensen: [], schulden: [] });
+const leegData = () => ({ versie: 2, cash: 0, budgets: {}, delen: {}, vast: {}, cats: structuredClone(STANDAARD_CATS), uitgaven: [], inkomsten: [], mensen: [], schulden: [] });
 
 const isDatum = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isCent = n => Number.isSafeInteger(n) && n >= 0;
@@ -24,6 +24,7 @@ const goedId = id => typeof id === 'string' && /^[a-z0-9-]+$/.test(id) ? id : ni
 function schoon(r) {
   if (!r || typeof r !== 'object' || !Array.isArray(r.uitgaven) || !Array.isArray(r.schulden)) return null;
   const d = leegData();
+  if (isCent(r.cash)) d.cash = r.cash;
   for (const [m, v] of Object.entries(r.budgets || {})) if (/^\d{4}-\d{2}$/.test(m) && isCent(v)) d.budgets[m] = v;
   for (const c of Array.isArray(r.cats) ? r.cats : []) {
     if (c && /^[a-z0-9-]+$/.test(c.id) && c.naam && !d.cats.some(x => x.id === c.id))
@@ -199,7 +200,8 @@ function tekenOverzicht() {
     <button data-action="filter" data-cat="_in"><span class="zacht">Income</span><b>${geld(inkomen)}</b></button>
     <button data-action="filter" data-cat=""><span class="zacht">Income − spending</span><b class="${inkomen < totaal ? 'rood' : ''}">${geld(inkomen - totaal)}</b></button>
     <button data-action="naar-schuld" data-kant="geven"><span class="zacht">I owe</span><b>${geld(openSom('geven'))}</b></button>
-    <button data-action="naar-schuld" data-kant="krijgen"><span class="zacht">Owed to me</span><b>${geld(openSom('krijgen'))}</b></button></div>`;
+    <button data-action="naar-schuld" data-kant="krijgen"><span class="zacht">Owed to me</span><b>${geld(openSom('krijgen'))}</b></button>
+    <button data-action="cash" class="breed"><span class="zacht">Cash</span><b>${geld(data.cash)}</b></button></div>`;
   /* Zonder account staan de gegevens enkel op dit toestel: herinner na 30 dagen aan een back-up. */
   const vorige = uitOpslag(BACKUP_SLEUTEL), heeftData = !uitOpslag('mijn-budget-sessie') && data.uitgaven.length + data.inkomsten.length + data.schulden.length > 0;
   const herinner = heeftData && (!vorige || Date.now() - alsDatum(vorige) > 30 * 864e5) ? `<section class="kaart"><h2>Time for a backup</h2>
@@ -429,6 +431,14 @@ $('#frmPersoon').onsubmit = e => {
   else maakPersoon(naam);
   $('#dlgPersoon').close();
   bewaar();
+};
+
+$('#frmCash').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target, c = leesBedrag(f.elements.cash.value);
+  if (c === null) return fout(f, 'Enter an amount, for example 45.50.');
+  $('#dlgCash').close();
+  metTerug('Cash updated.', () => { data.cash = c; });
 };
 
 let conceptCats = [];
@@ -719,6 +729,7 @@ const acties = {
   filter: b => { filter = b.dataset.cat; alles = false; naar('uitgaven'); },
   kant: b => glad(() => { kant = b.dataset.kant; teken(); }),
   'naar-schuld': b => { kant = b.dataset.kant; naar('schulden'); },
+  cash: () => { const f = $('#frmCash'); f.elements.cash.value = invoer(data.cash); fout(f, ''); $('#dlgCash').showModal(); f.elements.cash.select(); },
   instellingen: openInst,
   'app-instellingen': () => { $('#thema').value = document.documentElement.dataset.thema || ''; fout($('#frmApp'), ''); $('#dlgApp').showModal(); },
   scan: () => $('#bestand').click(),

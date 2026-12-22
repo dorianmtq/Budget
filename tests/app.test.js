@@ -335,3 +335,28 @@ test('alle maanden toont de hele geschiedenis, met het jaar erbij en met filter'
   await p.click('text=Show one month');
   assert.equal(await p.textContent('h1'), 'December 2026');
 });
+
+/* ---------- Cash ---------- */
+test('cash: ingeven, terugdraaien en bewaren', async () => {
+  const p = await toestel();
+  const tegel = () => p.textContent('[data-action=cash] b');
+  assert.equal(await tegel(), '€0.00');
+  const zet = async t => { await p.click('[data-action=cash]'); await p.fill('#frmCash [name=cash]', t); await p.click('#frmCash .hoofd'); };
+  await zet('abc');
+  assert.match(await p.textContent('#frmCash .fout'), /Enter an amount/);
+  await p.click('#frmCash [data-action=sluit]');
+  await zet('45,50');
+  assert.equal(await tegel(), '€45.50');
+  await zet('');
+  assert.equal(await tegel(), '€0.00');
+  await p.click('#toast button');
+  await p.reload();
+  assert.equal(await tegel(), '€45.50');
+});
+test('cash: komt mee naar een toestel dat nog van de vorige versie komt', async () => {
+  const pc = await toestel(); await login(pc);
+  const gsm = await toestel(); await login(gsm);
+  await gsm.evaluate(() => { data.cash = 4550; bewaar(); return sync(); });
+  await pc.evaluate(() => { const b = JSON.parse(localStorage.getItem(BASIS)); delete b.cash; localStorage.setItem(BASIS, JSON.stringify(b)); return sync(); });
+  assert.equal(await pc.evaluate(() => data.cash), 4550);
+});

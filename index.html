@@ -95,6 +95,19 @@ try { const t = localStorage.getItem('mijn-budget-thema'); if (t) document.docum
   </form>
 </dialog>
 
+<!-- Cash -->
+<dialog id="dlgCash" aria-labelledby="titelCash">
+  <form id="frmCash" novalidate>
+    <h2 id="titelCash">Cash</h2>
+    <label>How much cash do you have now?<span class="euro"><input name="cash" inputmode="decimal" autocomplete="off" placeholder="0.00"></span></label>
+    <p class="fout" role="alert"></p>
+    <div class="knoppen">
+      <button type="button" data-action="sluit">Cancel</button>
+      <button class="hoofd">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Budget -->
 <dialog id="dlgInst" aria-labelledby="titelInst">
   <form id="frmInst" novalidate>

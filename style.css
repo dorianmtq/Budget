@@ -150,6 +150,7 @@ main {
 .saldi { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .saldi button { text-align: left; background: var(--kaart); border: 1px solid var(--lijn); border-radius: var(--rond); padding: 14px; min-width: 0; }
 .saldi button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-zacht); }
+.saldi .breed { grid-column: 1 / -1; }
 .saldi b { display: block; font-size: 1.35rem; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .vink {
   flex: none; width: 44px; height: 44px; margin-left: -8px; border: 0; background: none; display: grid; place-items: center;
