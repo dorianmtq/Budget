@@ -11,9 +11,10 @@ const CLOUD = {
   projectId: 'dodo-budget-a4f6e',  /* Firebase → Project settings → General → Project ID */
 };
 
-const SESSIE = 'mijn-budget-sessie', BASIS = 'mijn-budget-basis';
+/* BASIS heeft een eigen naam, zodat een oude app die nog openstaat ze niet overschrijft. */
+const SESSIE = 'mijn-budget-sessie', BASIS = 'mijn-budget-basis-v5', OUDE_BASIS = 'mijn-budget-basis';
+const wisBasis = () => { for (const k of [BASIS, OUDE_BASIS]) localStorage.removeItem(k); };
 const klaarVoorCloud = () => !!(CLOUD.apiKey && CLOUD.projectId);
-const leesJson = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 let sessie = leesJson(SESSIE);
 let syncStatus = sessie ? 'wacht' : 'uit', laatsteSync = 0, bezig = null, nogEens = false, syncTimer;
 
@@ -40,7 +41,7 @@ function bewaarSessie(j, email) {
 async function meldAan(soort, email, wachtwoord) {
   const j = await vraag(`${AUTH}${soort === 'nieuw' ? 'signUp' : 'signInWithPassword'}?key=${CLOUD.apiKey}`,
     postJson({ email, password: wachtwoord, returnSecureToken: true }));
-  localStorage.removeItem(BASIS);
+  wisBasis();
   bewaarSessie(j, email);
   syncStatus = 'wacht';
   teken();
@@ -59,25 +60,13 @@ const wachtwoordVergeten = email => vraag(`${AUTH}sendOobCode?key=${CLOUD.apiKey
 
 /* ---------- Firestore ---------- */
 const docUrl = () => `https://firestore.googleapis.com/v1/projects/${CLOUD.projectId}/databases/(default)/documents/budgets/${sessie.uid}`;
-/* Een toestel met een oudere app laat velden weg die het niet kent. Dat is geen wissen: neem ze over van wat hier het laatst online stond. */
-function vulAan(r) {
-  const nu = leegData(), basis = leesJson(BASIS);
-  if (r?.versie > nu.versie) throw new CloudFout('VEROUDERD');
-  if (!r || !basis) return r;
-  const uit = { ...r };
-  for (const k of Object.keys(nu)) {
-    if (!(k in r)) uit[k] = basis[k];
-    else if (r.versie !== nu.versie && Array.isArray(r[k]) && Array.isArray(basis[k])) uit[k] = r[k].map(x => ({ ...basis[k].find(y => y.id === x.id), ...x }));
-  }
-  return uit;
-}
 async function haalOnline() {
   try {
     const j = await vraag(docUrl(), { headers: { Authorization: 'Bearer ' + await token() } });
     const r = JSON.parse(j.fields?.data?.stringValue || 'null');
-    /* Voor versie 3 kon een leeg saldo ook betekenen dat een nog ouder toestel het had weggelaten. */
-    if (r?.versie < 3) for (const k of ['bank', 'spaar']) if (!r[k]) delete r[k];
-    return { d: schoon(vulAan(r)), tijd: j.updateTime, oud: r?.versie !== leegData().versie, mist: r ? Object.keys(leegData()).filter(k => !(k in r)) : [] };
+    if (r?.versie > leegData().versie) throw new CloudFout('VEROUDERD');
+    const bekend = vulAan(r);   /* zonder basis: enkel wat er echt online staat */
+    return { d: schoon(vulAan(r, leesJson(BASIS))), tijd: j.updateTime, oud: r?.versie !== leegData().versie, mist: r ? Object.keys(leegData()).filter(k => !(k in bekend)) : [] };
   } catch (e) {
     if (e.status === 'NOT_FOUND' || e.status === 404) return { d: null, tijd: null };
     throw e;
@@ -152,7 +141,7 @@ async function sync() {
         data = hier;
         if (anders) teken();
         /* Eerst de gegevens, dan pas de basis. Lukt het eerste niet, dan zou een nieuwere basis alles hier als verwijderd zien. */
-        localStorage.setItem(SLEUTEL, JSON.stringify(data));
+        schrijf();
         localStorage.setItem(BASIS, JSON.stringify(nieuw));
         break;
       }
@@ -198,7 +187,7 @@ async function logUit() {
   clearTimeout(syncTimer);
   const veilig = online();
   sessie = null; syncStatus = 'uit';
-  for (const k of veilig ? [SESSIE, BASIS, SLEUTEL] : [SESSIE, BASIS]) localStorage.removeItem(k);
+  for (const k of veilig ? [SESSIE, BASIS, OUDE_BASIS, SLEUTEL, KOPIE] : [SESSIE, BASIS, OUDE_BASIS]) localStorage.removeItem(k);
   if (veilig) data = leegData();
   teken();
   return veilig;
@@ -310,7 +299,8 @@ teken = function () {
 };
 
 /* Zonder geldige gegevens op dit toestel zou alles hier verwijderd lijken, en dan ook online verdwijnen. */
-if (sessie && !schoon(leesJson(SLEUTEL))) localStorage.removeItem(BASIS);
+if (sessie && !schoon(leesJson(SLEUTEL))) wisBasis();
+if (sessie && !localStorage.getItem(BASIS) && localStorage.getItem(OUDE_BASIS)) localStorage.setItem(BASIS, localStorage.getItem(OUDE_BASIS));
 if (!sessie && vulHerhaal()) bewaar();
 teken();
 if (sessie) sync();

@@ -69,14 +69,35 @@ function maakPersoon(naam, d = data) {
   if (!p) d.mensen.push(p = { id: nieuwId(), naam });
   return p;
 }
+/* Een oudere app laat velden weg die ze niet kent. Dat is geen wissen: neem ze over uit basis, het laatste wat deze versie zelf zag. */
+function vulAan(r, basis) {
+  const nu = leegData(), uit = { ...r };
+  /* Voor versie 3 kon een leeg saldo ook betekenen dat een nog ouder toestel het had weggelaten. */
+  if (r?.versie < 3) for (const k of ['bank', 'spaar']) if (!r[k]) delete uit[k];
+  if (!r || !basis) return r && uit;
+  for (const k of Object.keys(nu)) {
+    if (!(k in uit)) { if (k in basis) uit[k] = basis[k]; }
+    else if (r.versie !== nu.versie && Array.isArray(r[k]) && Array.isArray(basis[k])) uit[k] = r[k].map(x => ({ ...basis[k].find(y => y.id === x.id), ...x }));
+  }
+  return uit;
+}
+/* Een oude app die nog openstaat in dezelfde browser schrijft in dezelfde opslag. Daarom staat alles ook in een kopie die ze niet kent. */
+const KOPIE = 'mijn-budget-kopie';
+const leesJson = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 function laad() {
-  try { return schoon(JSON.parse(localStorage.getItem(SLEUTEL))) || leegData(); } catch { return leegData(); }
+  const r = leesJson(SLEUTEL);
+  return schoon(r?.versie < leegData().versie ? vulAan(r, leesJson(KOPIE)) : r) || leegData();
 }
 let data = laad();
+function schrijf() {
+  localStorage.setItem(SLEUTEL, JSON.stringify(data));
+  try { if (!(leesJson(KOPIE)?.versie > data.versie)) localStorage.setItem(KOPIE, JSON.stringify(data)); } catch { /* vol: de gegevens zelf staan er wel */ }
+}
+try { if (localStorage.getItem(SLEUTEL)) schrijf(); else localStorage.removeItem(KOPIE); } catch { /* geen opslag */ }
 function bewaar() {
   $('#toast').textContent = '';
   let gelukt = true;
-  try { localStorage.setItem(SLEUTEL, JSON.stringify(data)); }
+  try { schrijf(); }
   catch { gelukt = false; toast(T('Could not save. Your browser storage is full or blocked.')); }
   teken();
   return gelukt;
