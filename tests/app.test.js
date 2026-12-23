@@ -728,7 +728,7 @@ test('saldo: een oud toestel dat zelf bijwerkt wist saldo en vaste kosten van de
   /* Toestel b had nog een versie zonder saldo's open, en zette daarmee iets online. Nu opent het de nieuwe app. */
   await b.goto(url + 'manifest.webmanifest');
   const oud = kaal(cloud.doc); cloud.doc = oud; cloud.versie++;
-  await b.evaluate(d => { for (const k of ['mijn-budget-v1', 'mijn-budget-basis']) localStorage.setItem(k, d); }, oud);
+  await b.evaluate(d => { for (const k of ['mijn-budget-v1', 'mijn-budget-basis']) localStorage.setItem(k, d); for (const k of ['mijn-budget-basis-v5', 'mijn-budget-kopie']) localStorage.removeItem(k); }, oud);
   await b.goto(url); await nuSync(b);
   await b.evaluate(u => { data.uitgaven.push(u); bewaar(); return sync(); }, uitgave('b', 'Brood'));
   await nuSync(a); await nuSync(b);
@@ -738,6 +738,38 @@ test('saldo: een oud toestel dat zelf bijwerkt wist saldo en vaste kosten van de
   /* Zelf op nul zetten komt wel overal aan. */
   await zetSaldo(a, 'spaar', '0'); await nuSync(a); await nuSync(b);
   assert.equal(await saldo(b, 'spaar'), '€0.00');
+});
+test('saldo: een oude app die nog openstaat in dezelfde browser wist niets', async () => {
+  for (const account of [false, true]) {
+    cloud = { doc: null, versie: 0, kapot: false };
+    const p = await toestel({ voor: op('2026-12-21T12:00:00'), data: { ...gegevens({ ...uitgave('a', 'Pizza'), cash: true }), cash: 5000, herhaal: [{ ...huur, jaar: true }] } });
+    if (account) await login(p);
+    await zetSaldo(p, 'bank', '500'); await zetSaldo(p, 'spaar', '80');
+    if (account) await nuSync(p);
+    /* De oude app kent geen saldo's en schrijft de gedeelde opslag zonder. */
+    const oud = await p.context().newPage(); await oud.goto(url + 'manifest.webmanifest');
+    const schrijf = naam => oud.evaluate(naam => {
+      const d = JSON.parse(localStorage.getItem('mijn-budget-v1'));
+      delete d.bank; delete d.spaar; delete d.munt; d.versie = 2; for (const h of d.herhaal) delete h.jaar;
+      if (!d.uitgaven.some(u => u.id === naam)) d.uitgaven.push({ id: naam, naam, bedrag: 300, datum: '2026-12-01', cat: 'eten' });
+      localStorage.setItem('mijn-budget-v1', JSON.stringify(d));
+      if (localStorage.getItem('mijn-budget-basis')) localStorage.setItem('mijn-budget-basis', JSON.stringify(d));
+    }, naam);
+    const klopt = async (...n) => assert.deepEqual([await saldo(p, 'bank'), await saldo(p, 'spaar'), await saldo(p, 'cash'), await p.evaluate(() => data.herhaal[0].jaar), await namen(p)], ['€500.00', '€80.00', '€40.00', true, n], 'account ' + account);
+    await schrijf('brood'); await p.waitForFunction(() => data.uitgaven.length === 2);
+    await klopt('Pizza', 'brood');
+    if (account) { await nuSync(p); await klopt('Pizza', 'brood'); assert.equal(JSON.parse(cloud.doc).spaar, 8000); }
+    await p.goto(url + 'manifest.webmanifest'); await schrijf('melk'); await p.goto(url);
+    if (account) await nuSync(p);
+    await klopt('Pizza', 'brood', 'melk');
+    if (!account) continue;
+    /* Een nieuw saldo van een ander toestel wint nog altijd, en uitloggen laat niets achter. */
+    const gsm = await toestel({ voor: op('2026-12-21T12:00:00') }); await login(gsm); await zetSaldo(gsm, 'spaar', '95'); await nuSync(gsm);
+    await schrijf('melk'); await nuSync(p);
+    assert.equal(await saldo(p, 'spaar'), '€95.00');
+    await logUit(p); await p.waitForFunction(() => !sessie);
+    assert.deepEqual(await p.evaluate(() => Object.keys(localStorage).filter(k => /v1|basis|kopie|sessie/.test(k))), []);
+  }
 });
 test('saldo: een verouderde app overschrijft geen gegevens van een nieuwere', async () => {
   const p = await toestel({ data: gegevens(uitgave('a', 'Pizza')) });
